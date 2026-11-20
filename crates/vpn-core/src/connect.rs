@@ -78,7 +78,10 @@ pub fn connect(job: &Job, cancel: &AtomicBool, progress: &mut dyn FnMut(&Step, D
     let started = Instant::now();
     if status::kind(job.state) != Kind::Down {
         let step = Step::Resetting { state: job.state.to_owned() };
-        match disconnect(job.sc, job.name, RESET_TIMEOUT, cancel, &mut |_| progress(&step, started.elapsed())) {
+        // our own disconnect returns before Sophos Connect is done
+        let spawn = job.state != "disconnecting";
+        let mut tick = |_| progress(&step, started.elapsed());
+        match wait_down(job.sc, job.name, RESET_TIMEOUT, cancel, &mut tick, spawn, None) {
             Ok(_) => {}
             Err(DownError::Cancelled) => return Outcome::Cancelled,
             // a still connected old session would look like success
@@ -279,7 +282,8 @@ impl DownError {
     }
 }
 
-/// `sccli disable` and wait until Sophos Connect reports the tunnel down
+/// `sccli disable` and wait until the tunnel is down. OpenVPN logs closing the tunnel about
+/// 1 s after the disable, Sophos Connect reports it about 14 s later. Whichever comes first counts.
 pub fn disconnect(
     sc: &Sccli,
     name: &str,
@@ -287,23 +291,41 @@ pub fn disconnect(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(Duration),
 ) -> Result<Duration, DownError> {
+    let tail = LogTail::at_end(&sc.openvpn_log());
+    wait_down(sc, name, timeout, cancel, progress, true, Some(tail))
+}
+
+fn wait_down(
+    sc: &Sccli,
+    name: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Duration),
+    spawn: bool,
+    mut tail: Option<LogTail>,
+) -> Result<Duration, DownError> {
     let t0 = Instant::now();
-    let mut child = sc.spawn(&["disable", "-n", name]).map_err(DownError::Spawn)?;
+    let mut child = if spawn { Some(sc.spawn(&["disable", "-n", name]).map_err(DownError::Spawn)?) } else { None };
     let poll = StatePoll::start(sc, name, Duration::from_millis(300));
     let mut exit = None;
     let result = loop {
         if cancel.load(Ordering::Relaxed) {
             break Err(DownError::Cancelled);
         }
-        if exit.is_none() {
-            exit = child.try_wait().ok().flatten().map(|s| sccli::exit_code(s.code()));
-        }
-        if let Some(code) = exit.filter(|c| *c != 0) {
-            let mut buf = Vec::new();
-            if let Some(o) = child.stdout.as_mut() {
-                let _ = o.read_to_end(&mut buf);
+        if let Some(child) = child.as_mut() {
+            if exit.is_none() {
+                exit = child.try_wait().ok().flatten().map(|s| sccli::exit_code(s.code()));
             }
-            break Err(DownError::Sccli { code, lines: sccli::lines(&buf) });
+            if let Some(code) = exit.filter(|c| *c != 0) {
+                let mut buf = Vec::new();
+                if let Some(o) = child.stdout.as_mut() {
+                    let _ = o.read_to_end(&mut buf);
+                }
+                break Err(DownError::Sccli { code, lines: sccli::lines(&buf) });
+            }
+        }
+        if tail.as_mut().is_some_and(|t| t.read_new().iter().any(|l| ovpn::tunnel_closed(l))) {
+            break Ok(t0.elapsed());
         }
         // Sophos Connect may report the tunnel down before sccli returns
         if poll.state().is_some_and(|s| status::kind(&s) == Kind::Down) {

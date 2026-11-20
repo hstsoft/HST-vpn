@@ -301,7 +301,7 @@ fn run_connect(ctx: &Ctx, name: &str, user: &str, secret: &Secret, state: &str) 
     let mut spin = term::Spinner::default();
     connect::connect(&job, term::cancel_flag(), &mut |step, took| {
         let text = match step {
-            Step::Resetting { state } if state == "connected" => "Disconnecting".to_owned(),
+            Step::Resetting { state } if state == "connected" || state == "disconnecting" => "Disconnecting".to_owned(),
             Step::Resetting { state } => format!("Resetting '{state}' session"),
             Step::Connecting { stage } => format!("Connecting  {STAGE} {stage}"),
         };
@@ -447,7 +447,7 @@ pub fn watch(ctx: &mut Ctx) -> i32 {
                     if kind == Kind::Up {
                         term::line(&[(&ts, C::Gray), (&format!("{ON} connected"), C::Green)]);
                     } else if prev == Some(Kind::Up) {
-                        term::line(&[(&ts, C::Gray), (&format!("{BAD} connection lost ({})", d.state), C::Red)]);
+                        term::line(&[(&ts, C::Gray), (&format!("{BAD}  connection lost ({})", d.state), C::Red)]);
                         term::bell();
                     } else {
                         term::line(&[(&ts, C::Gray), (&d.state, C::Yellow)]);
@@ -487,9 +487,9 @@ pub fn watch(ctx: &mut Ctx) -> i32 {
                 prev = Some(kind);
             }
             Ok((out, _)) => {
-                term::inline(&[("  ", C::Plain), (&format!("{BAD} sccli: {}", sccli::error_text(out.code)), C::Red)])
+                term::inline(&[("  ", C::Plain), (&format!("{BAD}  sccli: {}", sccli::error_text(out.code)), C::Red)])
             }
-            Err(e) => term::inline(&[("  ", C::Plain), (&format!("{BAD} sccli: {e}"), C::Red)]),
+            Err(e) => term::inline(&[("  ", C::Plain), (&format!("{BAD}  sccli: {e}"), C::Red)]),
         }
         if term::wait_quit(Duration::from_secs(1).saturating_sub(t.elapsed())) {
             return 0;

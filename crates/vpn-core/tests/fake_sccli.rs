@@ -70,11 +70,22 @@ fn connect_reconnect_disconnect_and_wrong_otp() {
     let out = connect::connect(&job(&sc, &good, "connected"), &cancel, &mut |_, _| {});
     assert!(matches!(out, Outcome::Connected { .. }), "{out:?}");
 
-    connect::disconnect(&sc, "fakegw", Duration::from_secs(15), &cancel, &mut |_| {}).unwrap();
-    assert_eq!(status::dynamic(&sc, "fakegw").unwrap().1.state, "disconnected");
+    // the log shows the tunnel closed before Sophos Connect does, a reconnect right after waits for it
+    std::fs::write(sc.dir.join("fake-mode.txt"), "slow").unwrap();
+    let took = connect::disconnect(&sc, "fakegw", Duration::from_secs(15), &cancel, &mut |_| {}).unwrap();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    let state = status::dynamic(&sc, "fakegw").unwrap().1.state;
+    assert_eq!(state, "disconnecting");
+    let out = connect::connect(&job(&sc, &good, &state), &cancel, &mut |_, _| {});
+    assert!(matches!(out, Outcome::Connected { .. }), "{out:?}");
+    let log = std::fs::read_to_string(sc.dir.join("openvpn.log")).unwrap();
+    assert_eq!(log.matches("SIGTERM received").count(), 2, "a second disable was sent");
+    std::fs::remove_file(sc.dir.join("fake-mode.txt")).unwrap();
 
+    connect::disconnect(&sc, "fakegw", Duration::from_secs(15), &cancel, &mut |_| {}).unwrap();
+    let state = status::dynamic(&sc, "fakegw").unwrap().1.state;
     let bad = Secret::new("fakepw000000".into());
-    let out = connect::connect(&job(&sc, &bad, "disconnected"), &cancel, &mut |_, _| {});
+    let out = connect::connect(&job(&sc, &bad, &state), &cancel, &mut |_, _| {});
     assert!(matches!(out, Outcome::AuthFailed), "{out:?}");
     cleanup(&sc);
 }

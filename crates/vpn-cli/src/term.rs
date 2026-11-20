@@ -213,15 +213,15 @@ pub fn bell() {
 }
 
 pub fn ok(msg: &str) {
-    line(&[(&format!("  {OK} "), C::Green), (msg, C::Plain)]);
+    line(&[(&format!("  {OK}  "), C::Green), (msg, C::Plain)]);
 }
 
 pub fn fail(msg: &str) {
-    line(&[(&format!("  {BAD} "), C::Red), (msg, C::Plain)]);
+    line(&[(&format!("  {BAD}  "), C::Red), (msg, C::Plain)]);
 }
 
 pub fn note(msg: &str) {
-    line(&[("  ! ", C::Yellow), (msg, C::Plain)]);
+    line(&[("  !  ", C::Yellow), (msg, C::Plain)]);
 }
 
 pub fn dim(msg: &str) {

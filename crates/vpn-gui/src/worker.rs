@@ -22,6 +22,8 @@ pub const FOCUSED: u8 = 0;
 pub const VISIBLE: u8 = 1;
 pub const HIDDEN: u8 = 2;
 const DOWN_TIMEOUT: Duration = Duration::from_secs(30);
+/// Sophos Connect reports our disconnect about 14 s after the log, its sccli calls block until then
+const HOLD: Duration = Duration::from_secs(40);
 
 #[derive(Clone)]
 pub struct Snap {
@@ -74,6 +76,8 @@ pub struct Shared {
     pub refresh: bool,
     /// set by our own actions so their result doesn't count as a drop
     pub expect: Option<Kind>,
+    /// our disconnect is done, show down until Sophos Connect agrees
+    pub held: Option<Instant>,
     /// after a successful login: username and the typed password if it should be saved
     pub saved_login: Option<(String, Option<Secret>)>,
 }
@@ -117,7 +121,14 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                 continue;
             }
             last = Some(Instant::now());
-            match status::dynamic(&sc, &name) {
+            let result = status::dynamic(&sc, &name);
+            // checked after the call: it may have started before our disconnect
+            let held = holding(&lock(&st));
+            match result {
+                Ok((out, d)) if held && !(out.ok() && d.kind() == Kind::Down) => {
+                    std::thread::sleep(Duration::from_millis(500));
+                    continue;
+                }
                 Ok((out, d)) if out.ok() => {
                     let kind = d.kind();
                     if kind == Kind::Up {
@@ -156,6 +167,7 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                     });
                     s.problem = None;
                     s.refresh = false;
+                    s.held = None;
                     prev = Some(kind);
                 }
                 // the profile was removed or renamed in Sophos Connect
@@ -166,6 +178,10 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
             ctx.request_repaint();
         }
     });
+}
+
+fn holding(s: &Shared) -> bool {
+    s.held.is_some_and(|t| t.elapsed() < HOLD)
 }
 
 /// sleep, cut short by a refresh request
@@ -222,11 +238,16 @@ fn begin(st: &State, what: &'static str, stage: &str) -> Arc<AtomicBool> {
     s.note = None;
     s.fallback = false;
     s.lost_at = None;
+    s.held = None;
     cancel
 }
 
 pub fn connect(sc: Sccli, st: State, ctx: egui::Context, req: ConnectReq) {
-    let before = lock(&st).snap.as_ref().map(|s| s.state.clone()).unwrap_or_default();
+    let before = {
+        let s = lock(&st);
+        // connect then waits for Sophos Connect to finish our disconnect
+        if holding(&s) { "disconnecting".into() } else { s.snap.as_ref().map(|s| s.state.clone()).unwrap_or_default() }
+    };
     let cancel = begin(&st, "Connecting", "starting");
     std::thread::spawn(move || {
         let job = Job {
@@ -293,6 +314,13 @@ pub fn disconnect(sc: Sccli, st: State, ctx: egui::Context, name: String) {
         s.note = Some(match result {
             Ok(took) => {
                 s.expect = Some(Kind::Down);
+                s.held = Some(Instant::now());
+                if let Some(snap) = s.snap.as_mut() {
+                    snap.state = "disconnected".into();
+                    snap.kind = Kind::Down;
+                    snap.since = None;
+                    snap.rates = None;
+                }
                 Note { good: true, text: format!("Disconnected in {}", fmt::secs(took)), hints: vec![] }
             }
             Err(DownError::Cancelled) => {

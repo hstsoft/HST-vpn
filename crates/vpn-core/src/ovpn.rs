@@ -128,6 +128,11 @@ pub fn state_line(msg: &str) -> Option<(&str, &str, &str)> {
     Some((st, parts.next().unwrap_or(""), parts.next().unwrap_or("")))
 }
 
+/// OpenVPN closed the tunnel adapter
+pub fn tunnel_closed(line: &str) -> bool {
+    line.contains("Closing TUN/TAP interface") || state_line(line).is_some_and(|(st, _, _)| st == "EXITING")
+}
+
 fn is_error(msg: &str) -> bool {
     ["TLS Error", "TLS key negotiation failed", "Exiting due to", "ERROR:", "Fatal"].iter().any(|p| msg.contains(p))
 }

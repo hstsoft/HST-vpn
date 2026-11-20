@@ -190,6 +190,8 @@ fn main() {
             if st != "disconnected" {
                 set_state("disconnecting", 0);
                 log("SIGTERM received, sending exit notification to peer");
+                sleep(Duration::from_millis(300));
+                log("Closing TUN/TAP interface");
                 sleep(Duration::from_secs(if read("fake-mode.txt").as_deref() == Some("slow") { 6 } else { 2 }));
                 log("SIGTERM[soft,exit-with-notification] received, process exiting");
                 log(&format!("MANAGEMENT: >STATE:{},EXITING,exit-with-notification,,,,,", now()));

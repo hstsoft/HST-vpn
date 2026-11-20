@@ -1,0 +1,36 @@
+[package]
+name = "vpn-core"
+description = "Sophos Connect control through sccli.exe: state, connect flow, OpenVPN log, config, DPAPI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# stand-in for sccli.exe in tests, not shipped
+[[bin]]
+name = "sccli-fake"
+path = "src/bin/sccli-fake.rs"
+test = false
+doc = false
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+]

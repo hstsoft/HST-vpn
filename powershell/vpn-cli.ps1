@@ -123,7 +123,8 @@ function Clear-Inline { if ($script:Interactive) { Write-Host ("`r" + (' ' * 80)
 function Set-Cursor([bool]$Visible) { if ($script:Interactive) { try { [Console]::CursorVisible = $Visible } catch { } } }
 
 function Format-Bytes($Bytes) {
-    $b = 0.0; [void][double]::TryParse([string]$Bytes, [ref]$b)
+    # [string] of a double is invariant ("1956.12"), a German TryParse would read the "." as thousands separator
+    $b = 0.0; [void][double]::TryParse([string]$Bytes, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$b)
     if ($b -ge 1GB) { return '{0:N2} GB' -f ($b / 1GB) }
     if ($b -ge 1MB) { return '{0:N1} MB' -f ($b / 1MB) }
     if ($b -ge 1KB) { return '{0:N1} KB' -f ($b / 1KB) }

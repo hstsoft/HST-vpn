@@ -139,7 +139,7 @@ pub fn status(ctx: &mut Ctx, quiet: bool) -> i32 {
             (&format!("   {}", c.name), C::Gray),
         ]),
         Kind::Busy => {
-            term::line(&[(&format!("  {BUSY} "), C::Yellow), (&state, C::Yellow), (&format!("   {}", c.name), C::Gray)])
+            term::line(&[(&format!("  {BUSY} "), C::Orange), (&state, C::Orange), (&format!("   {}", c.name), C::Gray)])
         }
     }
     if kind == Kind::Up {
@@ -254,7 +254,9 @@ pub fn up(ctx: &mut Ctx, otp: &str, force: bool) -> i32 {
     let secret = pw.join(&otp);
 
     let mut outcome = run_connect(ctx, &c.name, &user, &secret, &state);
-    if let Outcome::NoPrompt { reason } = &outcome {
+    if config::ALLOW_PASSWORD_ARG
+        && let Outcome::NoPrompt { reason } = &outcome
+    {
         term::note(&format!("sccli didn't take the password at its console prompt: {reason}."));
         term::dim("Fallback: pass it as \"-p\" argument. That works, but password+OTP are then part of");
         term::dim("the sccli command line for a few seconds, which endpoint protection (EDR) may log.");
@@ -358,7 +360,7 @@ pub fn down(ctx: &mut Ctx) -> i32 {
     };
     if status::kind(&c.state()) == Kind::Down {
         term::line(&[
-            (&format!("  {OFF} "), C::Gray),
+            (&format!("  {OFF} "), C::Red),
             ("Already disconnected", C::Plain),
             (&format!("   {}", c.name), C::Gray),
         ]);
@@ -382,8 +384,8 @@ pub fn down(ctx: &mut Ctx) -> i32 {
             let was =
                 since.map(|t| format!("   was up {}", fmt::span((Local::now() - t).num_seconds()))).unwrap_or_default();
             term::line(&[
-                (&format!("  {OFF} "), C::Yellow),
-                ("Disconnected", C::Yellow),
+                (&format!("  {OFF} "), C::Red),
+                ("Disconnected", C::Red),
                 (&format!("  {}", fmt::secs(took)), C::Gray),
                 (&format!("   {}{was}", c.name), C::Gray),
             ]);
@@ -450,7 +452,7 @@ pub fn watch(ctx: &mut Ctx) -> i32 {
                         term::line(&[(&ts, C::Gray), (&format!("{BAD}  connection lost ({})", d.state), C::Red)]);
                         term::bell();
                     } else {
-                        term::line(&[(&ts, C::Gray), (&d.state, C::Yellow)]);
+                        term::line(&[(&ts, C::Gray), (&d.state, C::Orange)]);
                     }
                 }
                 match kind {
@@ -481,7 +483,7 @@ pub fn watch(ctx: &mut Ctx) -> i32 {
                         ("   vpn up [otp]", C::Gray),
                     ]),
                     Kind::Busy => {
-                        term::inline(&[("  ", C::Plain), (BUSY, C::Yellow), (&format!(" {}", d.state), C::Yellow)])
+                        term::inline(&[("  ", C::Plain), (BUSY, C::Orange), (&format!(" {}", d.state), C::Orange)])
                     }
                 }
                 prev = Some(kind);
@@ -669,6 +671,10 @@ pub fn config(ctx: &mut Ctx, key: Option<&str>, value: Option<&str>) -> i32 {
             "username" => cfg.username = v.to_owned(),
             "passvia" => match v.to_lowercase().as_str() {
                 "console" => cfg.password_via = PasswordVia::Console,
+                "arg" if !config::ALLOW_PASSWORD_ARG => {
+                    term::fail("passvia arg is disabled in this build: it puts the password on a command line");
+                    return 2;
+                }
                 "arg" => {
                     cfg.password_via = PasswordVia::Arg;
                     term::dim("password+OTP are now on the sccli command line while it runs");

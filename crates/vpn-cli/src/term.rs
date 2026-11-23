@@ -24,14 +24,15 @@ pub enum C {
     Plain,
     Green,
     Red,
+    Orange,
     Yellow,
     Cyan,
     Gray,
     White,
 }
 
-pub const OK: &str = "\u{2714}"; // heavy check mark
-pub const BAD: &str = "\u{2716}"; // heavy multiplication x
+pub const OK: &str = "\u{2713}"; // check mark
+pub const BAD: &str = "\u{2718}"; // heavy ballot x
 
 struct Term {
     color: bool,
@@ -154,6 +155,7 @@ fn render(parts: &[(&str, C)]) -> String {
             C::Plain => None,
             C::Green => Some("92"),
             C::Red => Some("91"),
+            C::Orange => Some("38;5;208"),
             C::Yellow => Some("93"),
             C::Cyan => Some("96"),
             C::Gray => Some("90"),
@@ -221,7 +223,7 @@ pub fn fail(msg: &str) {
 }
 
 pub fn note(msg: &str) {
-    line(&[("  !  ", C::Yellow), (msg, C::Plain)]);
+    line(&[("  !  ", C::Orange), (msg, C::Plain)]);
 }
 
 pub fn dim(msg: &str) {

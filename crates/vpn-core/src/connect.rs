@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike};
 
-use crate::config::PasswordVia;
+use crate::config::{ALLOW_PASSWORD_ARG, PasswordVia};
 use crate::conpty::{self, PtyChild};
 use crate::ovpn::{self, Events, LogTail};
 use crate::sccli::{self, Fields, Sccli};
@@ -39,6 +39,13 @@ pub struct Job<'a> {
     pub timeout: Duration,
     /// state before connecting, anything but down is reset first
     pub state: &'a str,
+}
+
+impl Job<'_> {
+    /// typed into sccli's prompt, `-p` only where the build allows it
+    fn console(&self) -> bool {
+        self.via == PasswordVia::Console || !ALLOW_PASSWORD_ARG
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -126,7 +133,7 @@ pub fn connect(job: &Job, cancel: &AtomicBool, progress: &mut dyn FnMut(&Step, D
             if code == 1101 {
                 break Outcome::AuthFailed;
             }
-            if job.via == PasswordVia::Console && !ev.started && !child.answered() && matches!(code, -1 | 2 | 1016) {
+            if job.console() && !ev.started && !child.answered() && matches!(code, -1 | 2 | 1016) {
                 break Outcome::NoPrompt { reason: format!("it exited with {}", sccli::error_text(code)) };
             }
             break Outcome::Failed { what: sccli::error_text(code), details: vec![] };
@@ -137,7 +144,7 @@ pub fn connect(job: &Job, cancel: &AtomicBool, progress: &mut dyn FnMut(&Step, D
         if ev.exited {
             break Outcome::Failed { what: "tunnel closed during setup".into(), details: vec![] };
         }
-        if job.via == PasswordVia::Console && exit.is_none() && !ev.started && !child.answered() {
+        if job.console() && exit.is_none() && !ev.started && !child.answered() {
             // a question we don't answer stays on screen, no need to wait for the full prompt time
             let text = child.text();
             let stuck = conpty::unanswered_prompt(&text).filter(|_| t0.elapsed() > ODD_PROMPT_WAIT);
@@ -190,15 +197,12 @@ enum Enable {
 
 impl Enable {
     fn start(job: &Job) -> std::io::Result<Enable> {
-        match job.via {
-            PasswordVia::Console => {
-                let args = ["enable", "-n", job.name, "-u", job.user];
-                conpty::spawn_answering(&job.sc.exe(), &args, job.user, job.secret.clone()).map(Enable::Pty)
-            }
-            PasswordVia::Arg => {
-                let args = ["enable", "-n", job.name, "-u", job.user, "-p", job.secret.expose()];
-                job.sc.spawn(&args).map(Enable::Plain)
-            }
+        if job.console() {
+            let args = ["enable", "-n", job.name, "-u", job.user];
+            conpty::spawn_answering(&job.sc.exe(), &args, job.user, job.secret.clone()).map(Enable::Pty)
+        } else {
+            let args = ["enable", "-n", job.name, "-u", job.user, "-p", job.secret.expose()];
+            job.sc.spawn(&args).map(Enable::Plain)
         }
     }
 

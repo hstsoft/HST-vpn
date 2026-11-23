@@ -4,14 +4,23 @@
 //!   list -d    "Connections:" then "  <name>" and "    Key: Value" per connection
 //!   get -n X   "Section -----" headers, then "  Key: Value"
 
-use std::io;
+use std::io::{self, Read};
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, WaitForSingleObject};
 
 use crate::win;
+
+/// longest one sccli call may take: a hung Sophos Connect service must not hang us
+pub const RUN_TIMEOUT: Duration = Duration::from_secs(60);
+/// exit code reported for a call stopped after its time limit
+pub const TIMED_OUT: i32 = -2;
 
 /// Sophos Connect install folder with sccli.exe and the OpenVPN log
 #[derive(Clone, Debug)]
@@ -73,18 +82,42 @@ impl Sccli {
         cmd
     }
 
-    /// run and wait, stdout + stderr as lines
+    /// run and wait at most RUN_TIMEOUT, stdout + stderr as lines
     pub fn run(&self, args: &[&str]) -> io::Result<Output> {
-        let out = self.command(args).output()?;
-        let mut bytes = out.stdout;
-        bytes.extend_from_slice(&out.stderr);
-        Ok(Output { code: exit_code(out.status.code()), lines: lines(&bytes) })
+        self.run_for(args, RUN_TIMEOUT)
+    }
+
+    /// sccli waits as long as the Sophos Connect service doesn't answer, after `limit` it is
+    /// stopped and the code is TIMED_OUT
+    pub fn run_for(&self, args: &[&str], limit: Duration) -> io::Result<Output> {
+        let mut child = self.command(args).spawn()?;
+        // both pipes are read while waiting, a full one would block sccli
+        let out = child.stdout.take().map(read_all);
+        let err = child.stderr.take().map(read_all);
+        let ms = limit.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+        let done = unsafe { WaitForSingleObject(child.as_raw_handle(), ms) } == WAIT_OBJECT_0;
+        if !done {
+            let _ = child.kill();
+        }
+        let status = child.wait()?;
+        let mut bytes = out.and_then(|h| h.join().ok()).unwrap_or_default();
+        bytes.extend(err.and_then(|h| h.join().ok()).unwrap_or_default());
+        let code = if done { exit_code(status.code()) } else { TIMED_OUT };
+        Ok(Output { code, lines: lines(&bytes) })
     }
 
     /// start without waiting (disable, enable with -p)
     pub fn spawn(&self, args: &[&str]) -> io::Result<Child> {
         self.command(args).spawn()
     }
+}
+
+fn read_all(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    })
 }
 
 /// sccli exits with 255 where its docs say -1
@@ -106,6 +139,8 @@ pub fn lines(bytes: &[u8]) -> Vec<String> {
 /// documented sccli exit codes ("Sophos Connect command line interface error codes")
 pub fn error_text(code: i32) -> String {
     let what = match code {
+        // ours, not an sccli code
+        TIMED_OUT => return format!("no answer from the Sophos Connect service within {} s", RUN_TIMEOUT.as_secs()),
         -1 => "invalid option or empty username/password",
         1 => "invalid input",
         2 => "empty password or certificate",
@@ -122,7 +157,7 @@ pub fn error_text(code: i32) -> String {
 }
 
 pub fn service_down(code: i32) -> bool {
-    matches!(code, 14 | 101 | 120)
+    matches!(code, TIMED_OUT | 14 | 101 | 120)
 }
 
 /// "Key: Value" lines of `sccli get`, in order, with their section

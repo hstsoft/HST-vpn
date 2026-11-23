@@ -5,6 +5,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// `sccli -p` puts password+OTP on the process command line, which EDR records. Off in this
+/// build: a saved "arg" counts as console, and nothing offers it.
+pub const ALLOW_PASSWORD_ARG: bool = false;
+
 /// how the password reaches sccli
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,7 +54,11 @@ impl Config {
 
     pub fn parse(text: &str) -> Result<Config, serde_json::Error> {
         // a file saved by Notepad may start with a BOM
-        serde_json::from_str(text.trim_start_matches('\u{FEFF}'))
+        let mut c: Config = serde_json::from_str(text.trim_start_matches('\u{FEFF}'))?;
+        if !ALLOW_PASSWORD_ARG {
+            c.password_via = PasswordVia::Console;
+        }
+        Ok(c)
     }
 
     /// defaults plus a warning when the file is unreadable
@@ -87,4 +95,17 @@ pub fn dir() -> Option<PathBuf> {
 
 pub fn path() -> Option<PathBuf> {
     dir().map(|d| d.join("config.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_arg_hand_over_obeys_the_build_switch() {
+        // a config from a build with -p must not put the password on a command line
+        let c = Config::parse(r#"{"Connection":"gw","PasswordVia":"arg"}"#).unwrap();
+        let want = if ALLOW_PASSWORD_ARG { PasswordVia::Arg } else { PasswordVia::Console };
+        assert_eq!((c.connection.as_str(), c.password_via), ("gw", want));
+    }
 }

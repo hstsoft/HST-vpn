@@ -43,6 +43,8 @@ pub struct Busy {
     pub stage: String,
     pub started: Instant,
     pub cancel: Arc<AtomicBool>,
+    /// the finished connect's note: its busy view stays until a poll has the state after it
+    pub done: Option<Note>,
 }
 
 #[derive(Clone)]
@@ -112,13 +114,17 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                 VISIBLE => Duration::from_secs(5),
                 _ => Duration::from_secs(30),
             };
-            let (busy, refresh) = {
+            let (busy, settle, refresh) = {
                 let s = lock(&st);
-                (s.busy.is_some(), s.refresh)
+                (s.busy.is_some(), s.busy.as_ref().is_some_and(|b| b.done.is_some()), s.refresh)
             };
-            if busy || !(refresh || moved || last.is_none_or(|t| t.elapsed() >= every)) {
+            if (busy && !settle) || !(refresh || moved || last.is_none_or(|t| t.elapsed() >= every)) {
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
+            }
+            if settle {
+                // a reconnect starts a new session
+                since = None;
             }
             last = Some(Instant::now());
             let result = status::dynamic(&sc, &name);
@@ -145,7 +151,7 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                     let last_connect = if became_down { last_connect(&sc, &name) } else { None };
                     let mut s = lock(&st);
                     let expected = s.expect.take();
-                    if prev == Some(Kind::Up) && kind != Kind::Up && expected != Some(kind) {
+                    if !settle && prev == Some(Kind::Up) && kind != Kind::Up && expected != Some(kind) {
                         s.lost_at = Some(Local::now().format("%H:%M").to_string());
                         ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                             egui::UserAttentionType::Critical,
@@ -174,6 +180,10 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                 Ok((out, _)) if out.code == 1024 => lock(&st).name = None,
                 Ok((out, _)) => lock(&st).problem = Some(format!("sccli: {}", sccli::error_text(out.code))),
                 Err(e) => lock(&st).problem = Some(format!("sccli.exe could not be started: {e}")),
+            }
+            if settle {
+                let mut s = lock(&st);
+                s.note = s.busy.take().and_then(|b| b.done);
             }
             ctx.request_repaint();
         }
@@ -234,7 +244,7 @@ pub struct ConnectReq {
 fn begin(st: &State, what: &'static str, stage: &str) -> Arc<AtomicBool> {
     let cancel = Arc::new(AtomicBool::new(false));
     let mut s = lock(st);
-    s.busy = Some(Busy { what, stage: stage.into(), started: Instant::now(), cancel: cancel.clone() });
+    s.busy = Some(Busy { what, stage: stage.into(), started: Instant::now(), cancel: cancel.clone(), done: None });
     s.note = None;
     s.fallback = false;
     s.lost_at = None;
@@ -269,9 +279,8 @@ pub fn connect(sc: Sccli, st: State, ctx: egui::Context, req: ConnectReq) {
             ctx.request_repaint();
         });
         let mut s = lock(&st);
-        s.busy = None;
         s.refresh = true;
-        s.note = Some(match out {
+        let note = match out {
             Outcome::Connected { took, .. } => {
                 s.expect = Some(Kind::Up);
                 s.saved_login = Some((req.user.clone(), req.save.clone()));
@@ -298,7 +307,10 @@ pub fn connect(sc: Sccli, st: State, ctx: egui::Context, req: ConnectReq) {
                 vec!["Sophos Connect may still be trying. Disconnect to stop it.".into()],
             ),
             Outcome::Cancelled => Note::bad("Cancelled. The connection was disabled.", vec![]),
-        });
+        };
+        if let Some(b) = s.busy.as_mut() {
+            b.done = Some(note);
+        }
         drop(s);
         ctx.request_repaint();
     });

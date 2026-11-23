@@ -69,7 +69,8 @@ impl App {
         App {
             sc,
             user: cfg.username.clone(),
-            save_pw: cfg.offer_save,
+            // saving the password is opt-in
+            save_pw: false,
             cfg,
             st,
             mode,
@@ -380,7 +381,7 @@ impl App {
                     }
                 });
             }
-        } else if let Some(name) = v.name.clone() {
+        } else if let Some(name) = v.name.clone().filter(|_| kind.is_some()) {
             if let Some(t) = v.last_connect {
                 ui.label(RichText::new(format!("Last connected {}", t.format("%Y-%m-%d %H:%M"))).weak());
                 ui.add_space(4.0);
@@ -400,7 +401,7 @@ impl App {
                 ui.label(RichText::new(h).weak());
             }
         }
-        if v.fallback && v.busy.is_none() {
+        if config::ALLOW_PASSWORD_ARG && v.fallback && v.busy.is_none() {
             ui.label(RichText::new(
                 "Fallback: pass the password as \"-p\" argument. It works, but password+OTP are then part of \
                  the sccli command line for a few seconds, which endpoint protection (EDR) may log.",
@@ -430,11 +431,7 @@ impl App {
                 });
             }
             Page::Settings => {
-                let path = config::path().map(|p| p.display().to_string()).unwrap_or_default();
-                ui.add(
-                    egui::Label::new(RichText::new(format!("HST-vpn {}  |  {path}", vpn_core::VERSION)).small().weak())
-                        .truncate(),
-                );
+                ui.label(RichText::new(format!("HST-vpn {}", vpn_core::VERSION)).small().weak());
             }
         });
     }
@@ -537,16 +534,18 @@ impl App {
             ui.end_row();
 
             // one radio per row: a grid centers a two line cell, the label would sit between them
-            let mut via = self.cfg.password_via;
-            ui.label("Hand-over");
-            ui.radio_value(&mut via, PasswordVia::Console, "console prompt of sccli");
-            ui.end_row();
-            ui.label("");
-            ui.radio_value(&mut via, PasswordVia::Arg, "-p argument (on the command line)");
-            ui.end_row();
-            if via != self.cfg.password_via {
-                self.cfg.password_via = via;
-                self.save();
+            if config::ALLOW_PASSWORD_ARG {
+                let mut via = self.cfg.password_via;
+                ui.label("Hand-over");
+                ui.radio_value(&mut via, PasswordVia::Console, "console prompt of sccli");
+                ui.end_row();
+                ui.label("");
+                ui.radio_value(&mut via, PasswordVia::Arg, "-p argument (on the command line)");
+                ui.end_row();
+                if via != self.cfg.password_via {
+                    self.cfg.password_via = via;
+                    self.save();
+                }
             }
 
             ui.label("Timeout");
@@ -555,6 +554,11 @@ impl App {
                 self.cfg.timeout_sec = t;
                 self.save();
             }
+            ui.end_row();
+
+            ui.label("Config");
+            let path = config::path().map(|p| p.display().to_string()).unwrap_or_default();
+            ui.add(egui::Label::new(path).truncate());
             ui.end_row();
         });
     }

@@ -3,7 +3,8 @@
 //! and refuses piped STDIN, and it writes OpenVPN style lines to openvpn.log next to itself.
 //!
 //! Files in its folder: fake-state.txt (state), fake-password.txt (accepted password + OTP,
-//! default "fakepw123456"), fake-mode.txt ("hang": never prompt, "slow": slow disconnect).
+//! default "fakepw123456"), fake-mode.txt ("hang": never prompt, "slow": slow disconnect,
+//! "stuck": get never answers, like a hung service).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -110,6 +111,9 @@ fn main() {
             }
         }
         "get" => {
+            if read("fake-mode.txt").as_deref() == Some("stuck") {
+                sleep(Duration::from_secs(600));
+            }
             let up = st == "connected";
             // counters refresh every 5 s like Sophos Connect's "bytecount 5"
             let secs = if up { (now().saturating_sub(since)) / 5 * 5 } else { 0 };

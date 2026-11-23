@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use vpn_core::config::PasswordVia;
 use vpn_core::connect::{self, Job, Outcome};
-use vpn_core::sccli::Sccli;
+use vpn_core::sccli::{self, Sccli};
 use vpn_core::secret::Secret;
 use vpn_core::{conpty, status};
 
@@ -87,6 +87,18 @@ fn connect_reconnect_disconnect_and_wrong_otp() {
     let bad = Secret::new("fakepw000000".into());
     let out = connect::connect(&job(&sc, &bad, &state), &cancel, &mut |_, _| {});
     assert!(matches!(out, Outcome::AuthFailed), "{out:?}");
+    cleanup(&sc);
+}
+
+#[test]
+fn a_hung_service_does_not_hang_us() {
+    // sccli waits as long as the Sophos Connect service doesn't answer
+    let sc = fake("stuck", "fakepw123456");
+    std::fs::write(sc.dir.join("fake-mode.txt"), "stuck").unwrap();
+    let t = Instant::now();
+    let out = sc.run_for(&["get", "-n", "fakegw", "-t", "dynamic"], Duration::from_secs(2)).unwrap();
+    assert_eq!(out.code, sccli::TIMED_OUT);
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     cleanup(&sc);
 }
 

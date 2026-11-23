@@ -130,10 +130,10 @@ pub fn install(s: &Setup) -> i32 {
     term::row("For", &[(scope.name(), C::Plain)]);
     match Sccli::locate() {
         Some(sc) => term::row("Sophos", &[(&format!("sccli.exe found in {}", sc.dir.display()), C::Plain)]),
-        None => term::row("Sophos", &[("sccli.exe NOT found: install Sophos Connect, vpn needs it", C::Yellow)]),
+        None => term::row("Sophos", &[("sccli.exe NOT found: install Sophos Connect, vpn needs it", C::Orange)]),
     }
     if !gui {
-        term::row("Window", &[("vpn-gui.exe not next to vpn.exe, command line only", C::Yellow)]);
+        term::row("Window", &[("vpn-gui.exe not next to vpn.exe, command line only", C::Orange)]);
     }
 
     term::line(&[]);

@@ -9,13 +9,26 @@ mod worker;
 
 use std::sync::Arc;
 
-use eframe::egui;
+use eframe::{egui, egui_wgpu};
 
 fn main() {
     if win::focus_existing(app::TITLE) {
         return;
     }
+    // While the window is resized Windows shows the last frame until the next one arrives.
+    // The whole content wobbles on every resize frame.
+    // DirectComposition swap chain shows it unscaled and
+    // WGPU_DX12_PRESENTATION_SYSTEM=hwnd still selects the old way.
+    let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backend_options.dx12.presentation_system =
+        wgpu::Dx12SwapchainKind::from_env().unwrap_or(wgpu::Dx12SwapchainKind::DxgiFromVisual);
     let options = eframe::NativeOptions {
+        wgpu_options: egui_wgpu::WgpuConfiguration {
+            // a frame waits for one vsync, not two: less lag while resizing
+            surface: egui_wgpu::SurfaceConfig::LOW_LATENCY,
+            wgpu_setup: setup.into(),
+            ..Default::default()
+        },
         viewport: egui::ViewportBuilder::default()
             .with_title(app::TITLE)
             .with_inner_size([360.0, 330.0])

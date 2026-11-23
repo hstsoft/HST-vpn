@@ -1,52 +1,30 @@
 //! Numbers, sizes, durations and traffic rates as shown to people.
 
 use std::collections::VecDeque;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
-
-/// decimal separator of the Windows user locale ("," on German Windows)
-pub fn decimal_sep() -> char {
-    static SEP: OnceLock<char> = OnceLock::new();
-    *SEP.get_or_init(|| {
-        let mut buf = [0u16; 8];
-        let n = unsafe { GetLocaleInfoEx(std::ptr::null(), LOCALE_SDECIMAL, buf.as_mut_ptr(), buf.len() as i32) };
-        String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize]).chars().next().unwrap_or('.')
-    })
-}
-
-fn num(v: f64, decimals: usize, sep: char) -> String {
-    let s = format!("{v:.decimals$}");
-    if sep == '.' { s } else { s.replace('.', &sep.to_string()) }
-}
-
 /// 1024 based, like Explorer
-pub fn bytes_with(n: f64, sep: char) -> String {
+pub fn bytes(n: f64) -> String {
     const K: f64 = 1024.0;
     let n = n.max(0.0);
     if n >= K * K * K {
-        format!("{} GB", num(n / (K * K * K), 2, sep))
+        format!("{:.2} GB", n / (K * K * K))
     } else if n >= K * K {
-        format!("{} MB", num(n / (K * K), 1, sep))
+        format!("{:.1} MB", n / (K * K))
     } else if n >= K {
-        format!("{} KB", num(n / K, 1, sep))
+        format!("{:.1} KB", n / K)
     } else {
         format!("{n:.0} B")
     }
-}
-
-pub fn bytes(n: f64) -> String {
-    bytes_with(n, decimal_sep())
 }
 
 pub fn rate(bytes_per_sec: f64) -> String {
     bytes(bytes_per_sec) + "/s"
 }
 
-/// "9,3s"
+/// "9.3s"
 pub fn secs(d: Duration) -> String {
-    format!("{}s", num(d.as_secs_f64(), 1, decimal_sep()))
+    format!("{:.1}s", d.as_secs_f64())
 }
 
 /// "1d 2h 05m", "2h 05m", "29m 52s", "7s"
@@ -126,9 +104,8 @@ mod tests {
     #[test]
     fn rate_is_formatted_from_the_number_not_a_string_round_trip() {
         // seen in the PowerShell watch: 1956.12 B/s shown as "182.183,42 GB/s" on German Windows
-        assert_eq!(bytes_with(1956.123456789, ','), "1,9 KB");
-        assert_eq!(bytes_with(1956.123456789, '.'), "1.9 KB");
-        assert_eq!(bytes_with(3.0 * 1024.0 * 1024.0 * 1024.0, ','), "3,00 GB");
+        assert_eq!(bytes(1956.123456789), "1.9 KB");
+        assert_eq!(bytes(3.0 * 1024.0 * 1024.0 * 1024.0), "3.00 GB");
     }
 
     #[test]

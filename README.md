@@ -6,13 +6,13 @@ concatenated), and the password can be stored DPAPI-encrypted, so you only type 
 
 ```
 PS> vpn 123456
-  ● Connected  6,1s   10.0.0.4
+  ● Connected  6.1s   10.0.0.4
 PS> vpn
   ● Connected   203.0.113.10
     IP        10.0.0.4
     DNS       10.0.0.53, 10.0.0.54  (corp.example)
     Since     15:49  up 12m 03s
-    Traffic   ↑ 642,8 KB   ↓ 1,0 MB
+    Traffic   ↑ 642.8 KB   ↓ 1.0 MB
     Login     vpn-jdoe  ▪  password saved
 ```
 

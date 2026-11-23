@@ -40,6 +40,12 @@ impl Accent {
     pub fn text(&self, dark: bool) -> Color32 {
         if dark { Color32::BLACK } else { Color32::WHITE }
     }
+
+    /// button fill at rest, hovered and pressed: a bit darker each step
+    pub fn fills(&self, dark: bool) -> [Color32; 3] {
+        let a = self.for_theme(dark);
+        [a, mix(a, Color32::BLACK, 0.2), mix(a, Color32::BLACK, 0.3)]
+    }
 }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {

@@ -1,16 +1,18 @@
-//! Win32 bits the window needs: one instance, state colored icons, registry reads, error box.
+//! Win32 bits the window needs: one instance, state colored icons, background brush, registry reads,
+//! error box.
 
 use std::sync::Mutex;
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HWND};
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HGDIOBJ};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, DestroyIcon, FindWindowW, GetSystemMetrics, GetWindowThreadProcessId, HICON, ICON_BIG,
-    ICON_SMALL, IsIconic, LR_DEFAULTCOLOR, MB_ICONERROR, MB_OK, MessageBoxW, SM_CXICON, SM_CXSMICON, SW_RESTORE,
-    SendMessageW, SetForegroundWindow, ShowWindow, WM_SETICON,
+    CreateIconFromResourceEx, DestroyIcon, FindWindowW, GCLP_HBRBACKGROUND, GetSystemMetrics, GetWindowThreadProcessId,
+    HICON, ICON_BIG, ICON_SMALL, IsIconic, LR_DEFAULTCOLOR, MB_ICONERROR, MB_OK, MessageBoxW, SM_CXICON, SM_CXSMICON,
+    SW_RESTORE, SendMessageW, SetClassLongPtrW, SetForegroundWindow, ShowWindow, WM_SETICON,
 };
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -82,6 +84,20 @@ pub fn set_icons(hwnd: isize, color: [u8; 3]) {
             unsafe { DestroyIcon(ours[slot] as HICON) };
         }
         ours[slot] = icon as isize;
+    }
+}
+
+/// What Windows paints before a frame is presented.
+///  winit registers its class without a brush, that strip would be black.
+pub fn set_background(hwnd: isize, [r, g, b]: [u8; 3]) {
+    let brush = unsafe { CreateSolidBrush(r as u32 | (g as u32) << 8 | (b as u32) << 16) };
+    if brush.is_null() {
+        return;
+    }
+    let old = unsafe { SetClassLongPtrW(hwnd as HWND, GCLP_HBRBACKGROUND, brush as isize) };
+    // winit's 0 or our previous brush
+    if old != 0 {
+        unsafe { DeleteObject(old as HGDIOBJ) };
     }
 }
 

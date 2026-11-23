@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use eframe::egui::{self, Align, Button, Color32, Key, Layout, RichText, Sense, Spinner, TextEdit};
+use eframe::egui::{self, Align, Button, Color32, Key, Layout, RichText, Sense, Spinner, Stroke, TextEdit};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use vpn_core::config::{self, Config, PasswordVia};
 use vpn_core::fmt;
@@ -50,6 +50,7 @@ pub struct App {
     accent: Accent,
     accent_read: Instant,
     icon_for: Option<Option<Kind>>,
+    background: Option<Color32>,
     local_note: Option<String>,
 }
 
@@ -84,6 +85,7 @@ impl App {
             accent,
             accent_read: Instant::now(),
             icon_for: None,
+            background: None,
             local_note: warning,
         }
     }
@@ -213,6 +215,13 @@ impl eframe::App for App {
                 self.icon_for = Some(shown);
             }
         }
+        let fill = ctx.global_style().visuals.panel_fill;
+        if self.background != Some(fill)
+            && let Some(h) = Self::hwnd(frame)
+        {
+            win::set_background(h, [fill.r(), fill.g(), fill.b()]);
+            self.background = Some(fill);
+        }
         if self.accent_read.elapsed() > Duration::from_secs(5) {
             self.accent_read = Instant::now();
             let a = Accent::read();
@@ -221,6 +230,11 @@ impl eframe::App for App {
                 theme::apply(ctx, a);
             }
         }
+    }
+
+    /// eframes default is see-through, which would leak through
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -299,11 +313,18 @@ fn row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     .inner
 }
 
+/// Button::fill keeps one color in every state, so the fills go into the widget visuals
 fn accent_button(ui: &mut egui::Ui, text: &str, accent: Accent, dark: bool, enabled: bool) -> egui::Response {
-    let b = Button::new(RichText::new(text).color(accent.text(dark)))
-        .fill(accent.for_theme(dark))
-        .min_size(egui::vec2(96.0, ROW));
-    ui.add_enabled(enabled, b)
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        for (v, fill) in [&mut w.inactive, &mut w.hovered, &mut w.active].into_iter().zip(accent.fills(dark)) {
+            v.weak_bg_fill = fill;
+            v.bg_stroke = Stroke::NONE;
+        }
+        let b = Button::new(RichText::new(text).color(accent.text(dark))).min_size(egui::vec2(96.0, ROW));
+        ui.add_enabled(enabled, b)
+    })
+    .inner
 }
 
 impl App {

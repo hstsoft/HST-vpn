@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" width="256" alt="HST-vpn icon: white padlock on a blue rounded square">
+</p>
+
 # HST-vpn
 
 A fast command line (`vpn`) and a small window for **Sophos Connect**: status, connect, disconnect
@@ -51,8 +55,7 @@ has their own and saves their own password (`vpn up` offers it after the first l
 
 ## Rollout and updates
 
-`dist.cmd` builds both exes into `dist\` with `SHA256.txt` (for IT whitelisting and the four-eyes
-review). Put that folder on a share all laptops can read.
+`dist.cmd` builds both exes into `dist\` with `SHA256.txt`. Put that folder on a share all laptops can read.
 
 | Who | How |
 |---|---|
@@ -175,9 +178,9 @@ crates/
     src/bin/sccli-fake.rs   stand-in for sccli.exe in tests, not shipped
   vpn-cli/       vpn.exe: commands, console output, installer
   vpn-gui/       vpn-gui.exe: egui window
+assets/icon.png  the app icon (drawn in vpn-core/src/icon.rs) rendered at 512 px for this page
 dist.cmd         release build for the share
 powershell/      the older PowerShell version (superseded)
-install.cmd      retired, installs nothing (use: vpn.exe install)
 ```
 
 ## Development notes

@@ -8,7 +8,7 @@ A fast command line (`vpn`) and a small window for **Sophos Connect**: status, c
 and more, without the tray app. Password and OTP are entered separately (the gateway expects them
 concatenated), and the password can be stored DPAPI-encrypted, so you only type the 6-digit OTP.
 
-```
+```sh
 PS> vpn 123456
   ● Connected  6.1s   10.0.0.4
 PS> vpn
@@ -34,7 +34,8 @@ The older PowerShell version in `powershell/` is superseded by this one.
 Requirements: Windows 10 1809 or later, Sophos Connect installed with the company profile (tested
 with 2.5.1025, SSL VPN, username + password + OTP).
 
-1. Copy `vpn.exe` and `vpn-gui.exe` into one folder (share, USB stick).
+1. Copy `vpn.exe` and `vpn-gui.exe` into one folder (share, USB stick) or download both from
+   [Releases](https://github.com/hstsoft/HST-vpn/releases).
 2. Double-click `vpn.exe`, or run `vpn.exe install`.
 3. Open a **new** terminal and run `vpn up`, or start **HST-vpn** from the Start menu (Win, type `vpn`).
 
@@ -69,7 +70,9 @@ and saved passwords stay. `vpn version` and Settings > Apps show the installed v
 installs are updated by a technician or the deployment tool, users can't write to Program Files.
 
 The exes are not code signed. Copied from a share or a stick they start without a SmartScreen
-prompt. A signature would be needed where Group Policy only allows signed programs.
+prompt. Downloaded from Releases, Windows marks them as coming from the internet and SmartScreen
+asks once before the installer runs (More info > Run anyway). The installed copies don't carry that
+mark. A signature would be needed where Group Policy only allows signed programs.
 
 ## Usage
 
@@ -183,6 +186,7 @@ crates/
 assets/icon.png  the app icon (drawn in vpn-core/src/icon.rs) rendered at 512 px for this page
 dist.cmd         release build for the share
 powershell/      the older PowerShell version (superseded)
+.github/         CI (build, lints, tests) and the release build for tags
 ```
 
 ## Development notes
@@ -195,3 +199,9 @@ powershell/      the older PowerShell version (superseded)
 - `sccli-fake` reads username and password from the console like sccli, writes OpenVPN style log
   lines and keeps its state next to itself. Manual runs: copy it as `sccli.exe` into a folder, set
   `VPN_SOPHOS_DIR` to it and `LOCALAPPDATA` to a scratch folder, run a debug build.
+- Release: bump `version` in `Cargo.toml`, commit, push a tag like `vx.y.z`. The release workflow
+   builds with `dist.cmd` and attaches the exes and `SHA256.txt` to a draft release.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -1,0 +1,48 @@
+name: Release
+
+# Pushing tags like vx.y.z builds vpn.exe and vpn-gui.exe with dist.cmd and drafts releases
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build and draft release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(cargo pkgid -p vpn-cli | sed 's/.*[#@]//')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Cargo.toml says $version, the tag is $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+      - name: Build
+        shell: cmd
+        run: call dist.cmd
+      - uses: actions/upload-artifact@v5
+        with:
+          name: HST-vpn-${{ github.ref_name }}
+          path: |
+            dist/vpn.exe
+            dist/vpn-gui.exe
+            dist/SHA256.txt
+          if-no-files-found: error
+      - name: Create the draft
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/vpn.exe dist/vpn-gui.exe dist/SHA256.txt \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "HST-vpn ${GITHUB_REF_NAME#v}" --generate-notes

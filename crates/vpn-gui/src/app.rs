@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Local;
 use eframe::egui::{self, Align, Button, Color32, Key, Layout, RichText, Sense, Spinner, Stroke, TextEdit};
@@ -23,7 +23,6 @@ pub const TITLE: &str = "HST-vpn";
 
 const UP: &str = "\u{2191}"; // upwards arrow
 const DOWN: &str = "\u{2193}"; // downwards arrow
-const SEP: &str = "\u{25AA}"; // black small square
 
 #[derive(PartialEq)]
 enum Page {
@@ -52,6 +51,8 @@ pub struct App {
     icon_for: Option<Option<Kind>>,
     background: Option<Color32>,
     local_note: Option<String>,
+    config_seen: Option<SystemTime>,
+    config_read: Instant,
 }
 
 impl App {
@@ -59,6 +60,7 @@ impl App {
         theme::fonts(&cc.egui_ctx);
         let accent = Accent::read();
         theme::apply(&cc.egui_ctx, accent);
+        let config_seen = config::modified();
         let (cfg, warning) = Config::load();
         let sc = Sccli::locate();
         let st: State = Arc::new(Mutex::new(Shared { wanted: cfg.connection.clone(), ..Shared::default() }));
@@ -87,13 +89,38 @@ impl App {
             icon_for: None,
             background: None,
             local_note: warning,
+            config_seen,
+            config_read: Instant::now(),
         }
     }
 
-    fn save(&mut self) {
-        if let Err(e) = self.cfg.save() {
+    /// changes the settings file as it is now, `vpn` may have saved since we loaded it
+    fn update(&mut self, change: impl FnOnce(&mut Config)) {
+        let (cfg, saved) = self.cfg.update(change);
+        self.adopt(cfg);
+        if let Err(e) = saved {
             self.local_note = Some(format!("Settings not saved: {e}"));
         }
+    }
+
+    /// settings as saved, possibly by CLI
+    fn adopt(&mut self, cfg: Config) {
+        if cfg.connection != self.cfg.connection && !cfg.connection.is_empty() {
+            let mut s = worker::lock(&self.st);
+            s.wanted = cfg.connection.clone();
+            if s.name.as_ref().is_some_and(|n| *n != cfg.connection) {
+                s.name = None;
+                s.refresh = true;
+            }
+        }
+        // typed usernames stay
+        if self.user.trim() == self.cfg.username {
+            self.user = cfg.username.clone();
+        }
+        if cfg.password != self.cfg.password {
+            self.pw_broken = false;
+        }
+        self.cfg = cfg;
     }
 
     fn has_password(&self) -> bool {
@@ -176,27 +203,41 @@ impl eframe::App for App {
         };
         self.mode.store(mode, Ordering::Relaxed);
 
+        // before the connection name below: a `vpn use` would otherwise be saved over
+        if self.config_read.elapsed() > Duration::from_secs(1) {
+            self.config_read = Instant::now();
+            let seen = config::modified();
+            if seen != self.config_seen
+                && let Some(cfg) = Config::current()
+            {
+                self.config_seen = seen;
+                self.adopt(cfg);
+            }
+        }
+
         let (name, login, kind, busy) = {
             let mut s = worker::lock(&self.st);
             (s.name.clone(), s.saved_login.take(), s.snap.as_ref().map(|x| x.kind), s.busy.is_some())
         };
         if let Some(n) = name.filter(|n| *n != self.cfg.connection) {
-            self.cfg.connection = n;
-            self.save();
+            self.update(|c| c.connection = n);
         }
         if let Some((user, pw)) = login {
-            self.cfg.username = user;
-            if let Some(pw) = pw {
-                match secret::protect(&pw) {
-                    Ok(hex) => {
-                        self.cfg.password = hex;
-                        self.pw_broken = false;
-                    }
-                    Err(e) => self.local_note = Some(format!("Encrypting the password failed: {e}")),
+            let hex = match pw.map(|pw| secret::protect(&pw)) {
+                Some(Ok(hex)) => Some(hex),
+                Some(Err(e)) => {
+                    self.local_note = Some(format!("Encrypting the password failed: {e}"));
+                    None
                 }
-            }
+                None => None,
+            };
+            self.update(|c| {
+                c.username = user;
+                if let Some(hex) = hex {
+                    c.password = hex;
+                }
+            });
             self.password.zeroize();
-            self.save();
         }
 
         // taskbar icon shows the state
@@ -284,22 +325,18 @@ fn header(ui: &mut egui::Ui, color: Color32, filled: bool, state: String, name: 
     painter.galley(egui::pos2(x, y), small, Color32::PLACEHOLDER);
 }
 
-/// Spinner, small triangle and text on one midline: the middle of the lowercase letters, measured
-/// from the baseline. The triangle is painted: Segoe UI has no U+25B8 and the fallback font puts
-/// it too high.
+/// Spinner + text on one midline: the middle of the lowercase letters, measured from baseline.
 fn stage_line(ui: &mut egui::Ui, text: String) {
+    const TEXT_X: f32 = 24.0;
     let font = egui::TextStyle::Body.resolve(ui.style());
     let color = ui.visuals().text_color();
     let galley = ui.painter().layout_no_wrap(text, font.clone(), color);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0 + galley.size().x, galley.size().y), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(TEXT_X + galley.size().x, galley.size().y), Sense::hover());
     let mid = rect.top() + baseline(&galley) - font.size * 0.26;
     Spinner::new()
         .size(16.0)
         .paint_at(ui, egui::Rect::from_center_size(egui::pos2(rect.left() + 8.0, mid), egui::vec2(16.0, 16.0)));
-    let (h, w, x) = (font.size * 0.3, font.size * 0.32, rect.left() + 24.0);
-    let points = vec![egui::pos2(x, mid - h), egui::pos2(x, mid + h), egui::pos2(x + w, mid)];
-    ui.painter().add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
-    ui.painter().galley(egui::pos2(rect.left() + 36.0, rect.top()), galley, color);
+    ui.painter().galley(egui::pos2(rect.left() + TEXT_X, rect.top()), galley, color);
 }
 
 /// A row whose height is set before anything is placed in it. egui centers each widget in the
@@ -428,8 +465,7 @@ impl App {
                  the sccli command line for a few seconds, which endpoint protection (EDR) may log.",
             ));
             if ui.button("Use the -p fallback from now on").clicked() {
-                self.cfg.password_via = PasswordVia::Arg;
-                self.save();
+                self.update(|c| c.password_via = PasswordVia::Arg);
                 self.otp = std::mem::take(&mut self.pending_otp);
                 if let Some(name) = v.name.clone() {
                     self.connect(ctx, &name);
@@ -444,7 +480,7 @@ impl App {
             Page::Main => {
                 let user = if self.cfg.username.is_empty() { "(no username)" } else { &self.cfg.username };
                 let pw = if self.has_password() { "password saved" } else { "password not saved" };
-                ui.label(RichText::new(format!("{user}  {SEP}  {pw}")).weak());
+                ui.label(RichText::new(format!("{user}  |  {pw}")).weak());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Settings").clicked() {
                         self.page = Page::Settings;
@@ -535,8 +571,8 @@ impl App {
             ui.label("Username");
             let r = ui.add(TextEdit::singleline(&mut self.user).desired_width(170.0));
             if r.lost_focus() && self.user.trim() != self.cfg.username {
-                self.cfg.username = self.user.trim().to_owned();
-                self.save();
+                let user = self.user.trim().to_owned();
+                self.update(|c| c.username = user);
             }
             ui.end_row();
 
@@ -545,8 +581,7 @@ impl App {
                 if self.has_password() {
                     ui.label("saved (DPAPI)");
                     if ui.small_button("Forget").clicked() {
-                        self.cfg.password.clear();
-                        self.save();
+                        self.update(|c| c.password.clear());
                     }
                 } else {
                     ui.label("not saved");
@@ -564,16 +599,14 @@ impl App {
                 ui.radio_value(&mut via, PasswordVia::Arg, "-p argument (on the command line)");
                 ui.end_row();
                 if via != self.cfg.password_via {
-                    self.cfg.password_via = via;
-                    self.save();
+                    self.update(|c| c.password_via = via);
                 }
             }
 
             ui.label("Timeout");
             let mut t = self.cfg.timeout().as_secs() as u32;
             if ui.add(egui::DragValue::new(&mut t).range(5..=300).suffix(" s")).changed() {
-                self.cfg.timeout_sec = t;
-                self.save();
+                self.update(|c| c.timeout_sec = t);
             }
             ui.end_row();
 

@@ -17,7 +17,7 @@ PS> vpn
     DNS       10.0.0.53, 10.0.0.54  (corp.example)
     Since     15:49  up 12m 03s
     Traffic   ↑ 642.8 KB   ↓ 1.0 MB
-    Login     vpn-jdoe  ▪  password saved
+    Login     vpn-jdoe  |  password saved
 ```
 
 Two portable exes, no runtime, no admin rights, no execution policy:
@@ -50,7 +50,7 @@ The installer shows its plan and asks before changing anything:
 Options: `--dir <folder>`, `--no-path`, `--no-shortcut`, `-y` (unattended). `vpn uninstall` (or
 Settings > Apps) removes everything and asks before deleting the settings and saved password.
 
-Settings live in `%LOCALAPPDATA%\HST-vpn\config.json`, created on the first save. Each Windows user
+Settings located in `%LOCALAPPDATA%\HST-vpn\config.json`, created on first save. Each Windows user
 has their own and saves their own password (`vpn up` offers it after the first login).
 
 ## Rollout and updates
@@ -124,10 +124,12 @@ other question is answered with nothing and reported. The `sccli -p` hand-over (
 the sccli command line, which EDR records) is switched off in this build: `ALLOW_PASSWORD_ARG` in
 `crates/vpn-core/src/config.rs`. A saved `"PasswordVia": "arg"` then counts as console.
 
-**Stored password.** Optional, saved only on request (the window's checkbox starts unchecked). Encrypted with Windows DPAPI for the current
-user, in `%LOCALAPPDATA%\HST-vpn\config.json`. Only the same Windows account on the same machine can
-decrypt it, every process running as that account can too (the same boundary as browser-saved
-passwords). The OTP is never stored. Password buffers are wiped after use.
+**Stored password.** Optional, saved only on request.
+Encrypted with Windows DPAPI for the current user in `%LOCALAPPDATA%\HST-vpn\config.json`. Only the
+same Windows account on the same machine can decrypt it, every process running as that account can
+too (same as browser-saved passwords). OTPs are never stored. All tools wipe their own
+password buffers after use, but Windows text field and the console keep copies of what was typed
+in memory until the program ends.
 
 **sccli location.** Fixed: `%ProgramFiles(x86)%\Sophos\Connect` or `%ProgramFiles%\Sophos\Connect`,
 started with its full path. Debug builds also accept `VPN_SOPHOS_DIR` (for the test fake),

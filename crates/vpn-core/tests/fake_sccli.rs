@@ -18,8 +18,14 @@ fn fake(tag: &str, password: &str) -> Sccli {
     Sccli { dir }
 }
 
+/// a killed fake (or a state poll still running) holds exe for a moment
 fn cleanup(sc: &Sccli) {
-    let _ = std::fs::remove_dir_all(&sc.dir);
+    for _ in 0..50 {
+        if std::fs::remove_dir_all(&sc.dir).is_ok() || !sc.dir.exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn wait(child: &conpty::PtyChild) -> Option<i32> {

@@ -63,21 +63,28 @@ impl Config {
 
     /// defaults plus a warning when the file is unreadable
     pub fn load() -> (Config, Option<String>) {
-        let Some(path) = path() else { return (Config::default(), None) };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => match Config::parse(&text) {
-                Ok(c) => (c, None),
-                Err(e) => {
-                    (Config::default(), Some(format!("Config unreadable, using defaults ({}): {e}", path.display())))
-                }
-            },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (Config::default(), None),
-            Err(e) => (Config::default(), Some(format!("Config unreadable, using defaults ({}): {e}", path.display()))),
+        match read() {
+            Ok(c) => (c.unwrap_or_default(), None),
+            Err(w) => (Config::default(), Some(w)),
         }
     }
 
+    /// The file as is now, None while it can't be read.
+    pub fn current() -> Option<Config> {
+        read().ok().map(Option::unwrap_or_default)
+    }
+
+    /// Reads config file again, applies `change` and writes. A window and CLI may
+    /// both have it loaded: saving in mem would undo what the other one saved.
+    pub fn update(&self, change: impl FnOnce(&mut Config)) -> (Config, io::Result<()>) {
+        let mut c = Config::current().unwrap_or_else(|| self.clone());
+        change(&mut c);
+        let saved = c.save();
+        (c, saved)
+    }
+
     /// write to a temp file first, a crash never leaves half a config
-    pub fn save(&self) -> io::Result<()> {
+    fn save(&self) -> io::Result<()> {
         let path = path().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -87,6 +94,22 @@ impl Config {
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, &path)
     }
+}
+
+/// Ok(None) when there is no file yet
+fn read() -> Result<Option<Config>, String> {
+    let Some(path) = path() else { return Ok(None) };
+    let unreadable = |e: &dyn std::fmt::Display| format!("Config unreadable, using defaults ({}): {e}", path.display());
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Config::parse(&text).map(Some).map_err(|e| unreadable(&e)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(unreadable(&e)),
+    }
+}
+
+/// last write to notice a save by another process
+pub fn modified() -> Option<std::time::SystemTime> {
+    std::fs::metadata(path()?).ok()?.modified().ok()
 }
 
 pub fn dir() -> Option<PathBuf> {

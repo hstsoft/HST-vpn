@@ -19,8 +19,6 @@ const BUSY: &str = "\u{25D0}"; // circle with left half black
 const UP: &str = "\u{2191}"; // upwards arrow
 const DOWN: &str = "\u{2193}"; // downwards arrow
 const NEXT: &str = "\u{2192}"; // rightwards arrow
-const SEP: &str = "\u{25AA}"; // black small square
-const STAGE: &str = "\u{25B8}"; // black right-pointing small triangle
 const DOWN_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Ctx {
@@ -29,10 +27,14 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    fn save(&self) {
-        if let Err(e) = self.cfg.save() {
+    /// Changes settings file as it's now, a gui may have saved since we loaded.
+    fn update(&mut self, change: impl FnOnce(&mut Config)) -> bool {
+        let (cfg, saved) = self.cfg.update(change);
+        self.cfg = cfg;
+        if let Err(e) = &saved {
             term::note(&format!("Settings not saved: {e}"));
         }
+        saved.is_ok()
     }
 }
 
@@ -54,9 +56,9 @@ fn conn(ctx: &mut Ctx, choose: bool) -> Result<Connection, i32> {
         Err(Problem::Choose(list)) if !list.is_empty() => pick(list)?,
         Err(p) => return Err(problem(&p)),
     };
-    ctx.cfg.connection = c.name.clone();
-    if ctx.cfg.connection != before {
-        ctx.save();
+    if c.name != before {
+        let name = c.name.clone();
+        ctx.update(|cfg| cfg.connection = name);
     }
     Ok(c)
 }
@@ -99,7 +101,7 @@ fn last_username(sc: &Sccli) -> String {
 fn login_row(cfg: &Config) {
     let user = if cfg.username.is_empty() { "(not set)" } else { &cfg.username };
     let pw = if cfg.password.is_empty() { "password not saved" } else { "password saved" };
-    term::row("Login", &[(user, C::Plain), (&format!("  {SEP}  {pw}"), C::Gray)]);
+    term::row("Login", &[(user, C::Plain), (&format!("  |  {pw}"), C::Gray)]);
 }
 
 fn when(t: chrono::DateTime<Local>) -> String {
@@ -264,8 +266,7 @@ pub fn up(ctx: &mut Ctx, otp: &str, force: bool) -> i32 {
             term::dim("Not connected. Switch later with: vpn config passvia arg");
             return 1;
         }
-        ctx.cfg.password_via = PasswordVia::Arg;
-        ctx.save();
+        ctx.update(|cfg| cfg.password_via = PasswordVia::Arg);
         let now = status::dynamic(&ctx.sc, &c.name).map(|(_, d)| d.state).unwrap_or_default();
         outcome = run_connect(ctx, &c.name, &user, &secret, &now);
     }
@@ -274,7 +275,8 @@ pub fn up(ctx: &mut Ctx, otp: &str, force: bool) -> i32 {
         return 1;
     }
 
-    ctx.cfg.username = user;
+    let mut save_pw = None;
+    let mut stop_offering = false;
     if typed && ctx.cfg.offer_save {
         if term::yes_no(
             "Save the password for next time?",
@@ -282,18 +284,28 @@ pub fn up(ctx: &mut Ctx, otp: &str, force: bool) -> i32 {
             false,
         ) {
             match secret::protect(&pw) {
-                Ok(hex) => {
-                    ctx.cfg.password = hex;
-                    term::ok("Saved. Next time just type: vpn <otp>");
-                }
+                Ok(hex) => save_pw = Some(hex),
                 Err(e) => term::fail(&format!("Encrypting the password failed: {e}")),
             }
         } else {
-            ctx.cfg.offer_save = false;
-            term::dim("OK, won't ask again. 'vpn login' saves it later.");
+            stop_offering = true;
         }
     }
-    ctx.save();
+    let pw_saved = save_pw.is_some();
+    let written = ctx.update(|cfg| {
+        cfg.username = user;
+        if let Some(hex) = save_pw {
+            cfg.password = hex;
+        }
+        if stop_offering {
+            cfg.offer_save = false;
+        }
+    });
+    if pw_saved && written {
+        term::ok("Saved. Next time just type: vpn <otp>");
+    } else if stop_offering {
+        term::dim("OK, won't ask again. 'vpn login' saves it later.");
+    }
     0
 }
 
@@ -305,7 +317,7 @@ fn run_connect(ctx: &Ctx, name: &str, user: &str, secret: &Secret, state: &str) 
         let text = match step {
             Step::Resetting { state } if state == "connected" || state == "disconnecting" => "Disconnecting".to_owned(),
             Step::Resetting { state } => format!("Resetting '{state}' session"),
-            Step::Connecting { stage } => format!("Connecting  {STAGE} {stage}"),
+            Step::Connecting { stage } => (*stage).to_owned(),
         };
         term::inline(&[("  ", C::Plain), (spin.next(), C::Cyan), (&format!(" {text}  {}", fmt::secs(took)), C::Plain)]);
     })
@@ -621,15 +633,20 @@ pub fn login(ctx: &mut Ctx) -> i32 {
         term::fail("Passwords don't match, nothing saved.");
         return 1;
     }
-    match secret::protect(&p1) {
-        Ok(hex) => ctx.cfg.password = hex,
+    let hex = match secret::protect(&p1) {
+        Ok(hex) => hex,
         Err(e) => {
             term::fail(&format!("Encrypting the password failed: {e}"));
             return 1;
         }
+    };
+    let name = user.clone();
+    if !ctx.update(|cfg| {
+        cfg.password = hex;
+        cfg.username = name;
+    }) {
+        return 1;
     }
-    ctx.cfg.username = user.clone();
-    ctx.save();
     let who = format!(
         "{}\\{}",
         std::env::var("USERDOMAIN").unwrap_or_default(),
@@ -645,8 +662,9 @@ pub fn logout(ctx: &mut Ctx) -> i32 {
         term::dim("No password saved.");
         return 0;
     }
-    ctx.cfg.password.clear();
-    ctx.save();
+    if !ctx.update(|cfg| cfg.password.clear()) {
+        return 1;
+    }
     term::ok("Saved password removed.");
     0
 }
@@ -665,39 +683,46 @@ const KEYS: [&str; 5] = ["connection", "username", "passvia", "timeout", "offers
 
 pub fn config(ctx: &mut Ctx, key: Option<&str>, value: Option<&str>) -> i32 {
     if let (Some(k), Some(v)) = (key, value) {
-        let cfg = &mut ctx.cfg;
-        match k {
-            "connection" => cfg.connection = v.to_owned(),
-            "username" => cfg.username = v.to_owned(),
-            "passvia" => match v.to_lowercase().as_str() {
-                "console" => cfg.password_via = PasswordVia::Console,
-                "arg" if !config::ALLOW_PASSWORD_ARG => {
-                    term::fail("passvia arg is disabled in this build: it puts the password on a command line");
-                    return 2;
-                }
-                "arg" => {
-                    cfg.password_via = PasswordVia::Arg;
-                    term::dim("password+OTP are now on the sccli command line while it runs");
-                }
-                _ => {
-                    term::fail("passvia is 'console' or 'arg'");
-                    return 2;
-                }
-            },
+        let written = match k {
+            "connection" => ctx.update(|cfg| cfg.connection = v.to_owned()),
+            "username" => ctx.update(|cfg| cfg.username = v.to_owned()),
+            "passvia" => {
+                let via = match v.to_lowercase().as_str() {
+                    "console" => PasswordVia::Console,
+                    "arg" if !config::ALLOW_PASSWORD_ARG => {
+                        term::fail("passvia arg is disabled in this build: it puts the password on a command line");
+                        return 2;
+                    }
+                    "arg" => {
+                        term::dim("password+OTP are now on the sccli command line while it runs");
+                        PasswordVia::Arg
+                    }
+                    _ => {
+                        term::fail("passvia is 'console' or 'arg'");
+                        return 2;
+                    }
+                };
+                ctx.update(|cfg| cfg.password_via = via)
+            }
             "timeout" => match v.parse::<u32>() {
-                Ok(n) if n >= 5 => cfg.timeout_sec = n,
+                Ok(n) if n >= 5 => ctx.update(|cfg| cfg.timeout_sec = n),
                 _ => {
                     term::fail("timeout needs a number of seconds (5 or more)");
                     return 2;
                 }
             },
-            "offersave" => cfg.offer_save = matches!(v.to_lowercase().as_str(), "1" | "true" | "yes" | "y" | "on"),
+            "offersave" => {
+                let on = matches!(v.to_lowercase().as_str(), "1" | "true" | "yes" | "y" | "on");
+                ctx.update(|cfg| cfg.offer_save = on)
+            }
             _ => {
                 term::fail(&format!("Unknown setting '{k}'. Settings: {}", KEYS.join(", ")));
                 return 2;
             }
+        };
+        if !written {
+            return 1;
         }
-        ctx.save();
         term::ok(&format!("{k} = {v}"));
         return 0;
     }
@@ -741,8 +766,7 @@ pub fn import(ctx: &mut Ctx, file: &str, overwrite: bool) -> i32 {
                 out.lines.iter().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_owned()).unwrap_or_default();
             term::ok(&format!("Imported: {name}"));
             if ctx.cfg.connection.is_empty() && !name.is_empty() {
-                ctx.cfg.connection = name;
-                ctx.save();
+                ctx.update(|cfg| cfg.connection = name);
             }
             0
         }

@@ -10,8 +10,21 @@ mod worker;
 use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
+use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
 
 fn main() {
+    // DLLs loaded at run time (dxgi, d3d12, dcomp, ...) only from System32, not exe's dir
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    // no console: panics would close a window silently
+    std::panic::set_hook(Box::new(|info| {
+        let text =
+            format!("HST-vpn stopped after an internal error.\n\n{info}\n\nThe command line still works: vpn help");
+        // from its own thread: a box on UI thread would run the window's message handling
+        if let Ok(t) = std::thread::Builder::new().spawn(move || win::error_box(app::TITLE, &text)) {
+            let _ = t.join();
+        }
+        std::process::exit(1);
+    }));
     if win::focus_existing(app::TITLE) {
         return;
     }

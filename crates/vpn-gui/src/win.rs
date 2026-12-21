@@ -11,8 +11,8 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIconFromResourceEx, DestroyIcon, FindWindowW, GCLP_HBRBACKGROUND, GetSystemMetrics, GetWindowThreadProcessId,
-    HICON, ICON_BIG, ICON_SMALL, IsIconic, LR_DEFAULTCOLOR, MB_ICONERROR, MB_OK, MessageBoxW, SM_CXICON, SM_CXSMICON,
-    SW_RESTORE, SendMessageW, SetClassLongPtrW, SetForegroundWindow, ShowWindow, WM_SETICON,
+    HICON, ICON_BIG, ICON_SMALL, IsIconic, LR_DEFAULTCOLOR, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    SM_CXICON, SM_CXSMICON, SW_RESTORE, SendMessageW, SetClassLongPtrW, SetForegroundWindow, ShowWindow, WM_SETICON,
 };
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -140,8 +140,9 @@ pub fn reg_binary(key: &str, name: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// for errors before a window exists (no graphics adapter, ...)
+/// for errors without a usable window (no graphics adapter, a panic)
 pub fn error_box(title: &str, text: &str) {
     let (t, m) = (wide(title), wide(text));
-    unsafe { MessageBoxW(std::ptr::null_mut(), m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR) };
+    // no owner window: without SETFOREGROUND it can open behind ours
+    unsafe { MessageBoxW(std::ptr::null_mut(), m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND) };
 }

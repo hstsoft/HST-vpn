@@ -8,8 +8,15 @@ mod term;
 use args::Cmd;
 use vpn_core::config::Config;
 use vpn_core::sccli::Sccli;
+use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 
 fn main() {
+    // sccli would inherit these handles and whoever captures our output ($x = vpn down) waits
+    // until `sccli disable` exits, about 25s
+    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        unsafe { SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0) };
+    }
     term::init();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     // double click: the installer from a USB stick, the status from an installed copy

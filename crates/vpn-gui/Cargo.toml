@@ -2,8 +2,10 @@
 name = "vpn-gui"
 description = "vpn-gui: small Sophos Connect window"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [[bin]]
@@ -14,6 +16,7 @@ path = "src/main.rs"
 vpn-core.workspace = true
 chrono.workspace = true
 zeroize.workspace = true
+lucide-icons = "1"
 raw-window-handle = "0.6"
 
 # Windows only: no X11/Wayland, renderer DX12 only (works over RDP through WARP)

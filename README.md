@@ -205,4 +205,4 @@ powershell/      old PowerShell version, superseded
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Icons from [Lucide](https://lucide.dev) (ISC).

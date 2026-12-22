@@ -1502,6 +1502,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lucide-icons"
+version = "1.95.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "168ac28229ac9040490f262297f1d390d3811ac6b736ed0387cf785483e059de"
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2960,6 +2966,7 @@ dependencies = [
  "chrono",
  "eframe",
  "embed-resource",
+ "lucide-icons",
  "raw-window-handle",
  "vpn-core",
  "wgpu",

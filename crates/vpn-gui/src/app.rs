@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Local;
 use eframe::egui::{self, Align, Button, Color32, Key, Layout, RichText, Sense, Spinner, Stroke, TextEdit};
+use lucide_icons::Icon;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use vpn_core::config::{self, Config, PasswordVia};
 use vpn_core::fmt;
@@ -20,9 +21,6 @@ use crate::win;
 use crate::worker::{self, ConnectReq, Shared, State};
 
 pub const TITLE: &str = "HST-vpn";
-
-const UP: &str = "\u{2191}"; // upwards arrow
-const DOWN: &str = "\u{2193}"; // downwards arrow
 
 #[derive(PartialEq)]
 enum Page {
@@ -422,11 +420,12 @@ impl App {
                     let up = fmt::span((Local::now() - t).num_seconds());
                     row(ui, "Since", format!("{}   up {up}", t.format("%H:%M")));
                 }
+                let (up, down) = (Icon::ArrowUp.unicode(), Icon::ArrowDown.unicode());
                 let rates = s.rates.map_or("measuring".to_owned(), |(a, b)| {
-                    format!("{UP} {}   {DOWN} {}", fmt::rate(a), fmt::rate(b))
+                    format!("{up} {}   {down} {}", fmt::rate(a), fmt::rate(b))
                 });
                 row(ui, "Traffic", rates);
-                row(ui, "Total", format!("{UP} {}   {DOWN} {}", fmt::bytes(s.sent as f64), fmt::bytes(s.recv as f64)));
+                row(ui, "Total", format!("{up} {}   {down} {}", fmt::bytes(s.sent as f64), fmt::bytes(s.recv as f64)));
             });
             ui.add_space(8.0);
             let name = v.name.clone().unwrap_or_default();
@@ -488,7 +487,8 @@ impl App {
                 let pw = if self.has_password() { "password saved" } else { "password not saved" };
                 ui.label(RichText::new(format!("{user}  |  {pw}")).weak());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Settings").clicked() {
+                    let gear = RichText::new(Icon::Settings.unicode()).size(15.0);
+                    if ui.button(gear).on_hover_text("Settings").clicked() {
                         self.page = Page::Settings;
                     }
                 });
@@ -551,7 +551,7 @@ impl App {
     }
 
     fn settings_page(&mut self, ui: &mut egui::Ui, v: &Shared) {
-        if ui.button("Back").clicked() {
+        if ui.button((RichText::new(Icon::ArrowLeft.unicode()), "Back")).clicked() {
             self.page = Page::Main;
         }
         ui.add_space(6.0);

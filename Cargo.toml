@@ -4,8 +4,10 @@ members = ["crates/vpn-core", "crates/vpn-cli", "crates/vpn-gui"]
 
 [workspace.package]
 version = "2.2.2"
+authors = ["HST | Bjarne (@bj4rnee on GitHub)"]
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/hstsoft/HST-vpn"
 publish = false
 
 [workspace.dependencies]

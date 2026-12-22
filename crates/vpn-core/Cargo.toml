@@ -2,8 +2,10 @@
 name = "vpn-core"
 description = "Sophos Connect control through sccli.exe: state, connect flow, OpenVPN log, config, DPAPI"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # stand-in for sccli.exe in tests, not shipped

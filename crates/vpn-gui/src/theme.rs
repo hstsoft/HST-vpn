@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Theme, Visuals};
+use eframe::egui::{
+    self, Color32, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextStyle, Theme, Visuals,
+};
 
 use crate::win;
 
@@ -97,14 +99,19 @@ pub fn apply(ctx: &egui::Context, accent: Accent) {
     }
 }
 
-/// Segoe UI first, egui's own fonts stay as fallback
+/// Segoe UI first, egui's own fonts stay as fallback, Lucide for the icons
 pub fn fonts(ctx: &egui::Context) {
-    let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
-    let Ok(bytes) = std::fs::read(format!(r"{dir}\Fonts\segoeui.ttf")) else { return };
     let mut fonts = FontDefinitions::default();
-    fonts.font_data.insert("segoe".into(), Arc::new(FontData::from_owned(bytes)));
-    if let Some(f) = fonts.families.get_mut(&FontFamily::Proportional) {
-        f.insert(0, "segoe".into());
+    let family = fonts.families.entry(FontFamily::Proportional).or_default();
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    if let Ok(bytes) = std::fs::read(format!(r"{dir}\Fonts\segoeui.ttf")) {
+        fonts.font_data.insert("segoe".into(), Arc::new(FontData::from_owned(bytes)));
+        family.insert(0, "segoe".into());
     }
+    // egui centers icons in the line box, Segoe UI capitals and digits sit a bit lower
+    let tweak = FontTweak { y_offset_factor: 0.064, ..Default::default() };
+    let lucide = FontData::from_static(lucide_icons::LUCIDE_FONT_BYTES).tweak(tweak);
+    fonts.font_data.insert("lucide".into(), Arc::new(lucide));
+    family.push("lucide".into());
     ctx.set_fonts(fonts);
 }

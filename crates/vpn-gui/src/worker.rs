@@ -166,7 +166,8 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                     let became_down = kind == Kind::Down && prev != Some(Kind::Down);
                     let last_connect = if became_down { last_connect(&sc, &name) } else { None };
                     let mut s = lock(&st);
-                    let expected = s.expect.take();
+                    // our own change can show a busy state before it is done
+                    let expected = if kind == Kind::Busy { s.expect } else { s.expect.take() };
                     let by_others = !settle && prev.is_some_and(|p| p != kind) && expected != Some(kind);
                     if by_others {
                         // our last note is about a session that ended
@@ -325,9 +326,9 @@ pub fn connect(sc: Sccli, st: State, ctx: egui::Context, req: ConnectReq) {
         });
         let mut s = lock(&st);
         s.refresh = true;
+        s.expect = Some(if matches!(out, Outcome::Connected { .. }) { Kind::Up } else { Kind::Down });
         let note = match out {
             Outcome::Connected { took, .. } => {
-                s.expect = Some(Kind::Up);
                 s.saved_login = Some((req.user.clone(), req.save.clone()));
                 Note { good: true, text: format!("Connected in {}", fmt::secs(took)), hints: vec![] }
             }

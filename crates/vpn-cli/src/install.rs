@@ -127,6 +127,15 @@ pub fn install(s: &Setup) -> i32 {
         ""
     };
     term::row("Target", &[(&dir.display().to_string(), C::Plain), (note, C::Gray)]);
+    let old = scope.installed_dir().filter(|d| existing && same_dir(d, &dir));
+    let old = old.and_then(|_| reg_get(scope.root(), UNINSTALL_KEY, "DisplayVersion"));
+    match old.as_deref() {
+        Some(vpn_core::VERSION) => {
+            term::row("Version", &[(vpn_core::VERSION, C::Plain), ("   (same as installed)", C::Gray)])
+        }
+        Some(old) => term::row("Version", &[(&format!("{old} -> "), C::Gray), (vpn_core::VERSION, C::Plain)]),
+        None => term::row("Version", &[(vpn_core::VERSION, C::Plain)]),
+    }
     term::row("For", &[(scope.name(), C::Plain)]);
     match Sccli::locate() {
         Some(sc) => term::row("Sophos", &[(&format!("sccli.exe found in {}", sc.dir.display()), C::Plain)]),

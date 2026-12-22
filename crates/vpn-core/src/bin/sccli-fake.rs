@@ -33,13 +33,17 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// "state epoch"
+/// "state epoch": connected since, login rejected at, disconnecting until
 fn state() -> (String, u64) {
     for _ in 0..20 {
         if let Some(s) = read("fake-state.txt") {
             let mut it = s.split_whitespace();
             let st = it.next().unwrap_or("disconnected").to_owned();
-            return (st, it.next().and_then(|t| t.parse().ok()).unwrap_or(0));
+            let t = it.next().and_then(|t| t.parse().ok()).unwrap_or(0);
+            if st == "disconnecting" && t != 0 && now() >= t {
+                return ("disconnected".into(), 0);
+            }
+            return (st, t);
         }
         if !dir().join("fake-state.txt").exists() {
             break;
@@ -190,9 +194,10 @@ fn main() {
             log(&format!("MANAGEMENT: >STATE:{},AUTH,,,,,,", now()));
             sleep(Duration::from_millis(700));
             if pw != read("fake-password.txt").unwrap_or_else(|| "fakepw123456".into()) {
+                // before the log line: the caller stops us as soon as it reads that
+                set_state("disconnected", now());
                 log("AUTH: Received control message: AUTH_FAILED");
                 log(&format!("MANAGEMENT: >STATE:{},EXITING,auth-failure,,,,,", now()));
-                set_state("disconnected", 0);
                 println!("Username / password incorrect.");
                 std::process::exit(1101);
             }
@@ -210,7 +215,11 @@ fn main() {
             println!("Connection '{NAME}' enabled");
         }
         "disable" => {
-            if st != "disconnected" {
+            if st == "disconnected" && since != 0 {
+                // after a rejected login Sophos Connect shows disconnecting once more, sccli doesn't wait
+                log("SIGTERM received, sending exit notification to peer");
+                set_state("disconnecting", now() + 2);
+            } else if st != "disconnected" {
                 let busy = dir().join("fake-busy.txt");
                 let _ = std::fs::write(&busy, "");
                 set_state("disconnecting", 0);

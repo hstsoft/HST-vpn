@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_IN
 
 fn main() {
     // sccli would inherit these handles and whoever captures our output ($x = vpn down) waits
-    // until `sccli disable` exits, about 25s
+    // until `sccli disable` exits, about 25 s
     for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
         unsafe { SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0) };
     }

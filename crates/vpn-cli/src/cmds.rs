@@ -27,7 +27,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// Changes settings file as it's now, a gui may have saved since we loaded.
+    /// reads the settings again before saving, the window may have changed them
     fn update(&mut self, change: impl FnOnce(&mut Config)) -> bool {
         let (cfg, saved) = self.cfg.update(change);
         self.cfg = cfg;
@@ -46,9 +46,29 @@ fn problem(p: &Problem) -> i32 {
     1
 }
 
+/// `sccli list`, with a spinner while Sophos Connect finishes a disconnect
+fn wait_list(sc: &Sccli) -> Result<Vec<Connection>, Problem> {
+    let mut spin = term::Spinner::default();
+    let mut shown = false;
+    let list = status::list_patient(sc, status::STUCK_AFTER, &mut |t| {
+        if t > Duration::from_secs(1) {
+            shown = true;
+            term::inline(&[
+                ("  ", C::Plain),
+                (spin.next(), C::Cyan),
+                (&format!(" Sophos Connect is finishing a disconnect  {}", fmt::secs(t)), C::Plain),
+            ]);
+        }
+    });
+    if shown {
+        term::clear_inline();
+    }
+    list
+}
+
 /// the connection we control, asks if there are several
 fn conn(ctx: &mut Ctx, choose: bool) -> Result<Connection, i32> {
-    let list = status::list(&ctx.sc).map_err(|p| problem(&p))?;
+    let list = wait_list(&ctx.sc).map_err(|p| problem(&p))?;
     let before = ctx.cfg.connection.clone();
     let picked = if choose { Err(Problem::Choose(list)) } else { status::resolve(list, &mut ctx.cfg) };
     let c = match picked {
@@ -215,8 +235,8 @@ fn read_otp(given: &str) -> Option<String> {
     None
 }
 
-fn cancelled() -> i32 {
-    term::fail("Cancelled.");
+fn canceled() -> i32 {
+    term::fail("Cancelled."); // keep BE spelling here
     1
 }
 
@@ -240,7 +260,7 @@ pub fn up(ctx: &mut Ctx, otp: &str, force: bool) -> i32 {
     let user = if ctx.cfg.username.is_empty() {
         match term::read_line("VPN username", &last_username(&ctx.sc)) {
             Some(u) if !u.is_empty() => u,
-            _ => return cancelled(),
+            _ => return canceled(),
         }
     } else {
         ctx.cfg.username.clone()
@@ -249,10 +269,10 @@ pub fn up(ctx: &mut Ctx, otp: &str, force: bool) -> i32 {
         Some(p) => (p, false),
         None => match term::read_secret(&format!("Password for {user}")) {
             Some(p) => (p, true),
-            None => return cancelled(),
+            None => return canceled(),
         },
     };
-    let Some(otp) = read_otp(otp) else { return cancelled() };
+    let Some(otp) = read_otp(otp) else { return canceled() };
     let secret = pw.join(&otp);
 
     let mut outcome = run_connect(ctx, &c.name, &user, &secret, &state);
@@ -360,7 +380,7 @@ fn report(ctx: &Ctx, name: &str, outcome: &Outcome, saved_pw: bool) -> bool {
             term::dim("Sophos Connect may still be trying. Abort with 'vpn down', details: vpn log");
         }
         Outcome::NoPrompt { reason } => term::fail(&format!("sccli showed no password prompt: {reason}.")),
-        Outcome::Cancelled => term::fail("Cancelled. The connection was disabled."),
+        Outcome::Canceled => term::fail("Cancelled. The connection was disabled."),
     }
     false
 }
@@ -403,7 +423,7 @@ pub fn down(ctx: &mut Ctx) -> i32 {
             ]);
             0
         }
-        Err(DownError::Cancelled) => {
+        Err(DownError::Canceled) => {
             term::note("Stopped waiting. Sophos Connect finishes the disconnect on its own.");
             1
         }
@@ -441,8 +461,13 @@ pub fn watch(ctx: &mut Ctx) -> i32 {
     let mut prev: Option<Kind> = None;
     let mut since = None;
     let mut meter = RateMeter::default();
+    let mut tail = ovpn::LogTail::at_end(&ctx.sc.openvpn_log());
+    let mut stop = ovpn::StopRequest::default();
     loop {
         let t = Instant::now();
+        for l in tail.read_new() {
+            stop.feed(&l);
+        }
         match status::dynamic(&ctx.sc, &name) {
             Ok((out, d)) if out.ok() => {
                 let kind = d.kind();
@@ -460,7 +485,7 @@ pub fn watch(ctx: &mut Ctx) -> i32 {
                     let ts = format!("  {}  ", Local::now().format("%H:%M:%S"));
                     if kind == Kind::Up {
                         term::line(&[(&ts, C::Gray), (&format!("{ON} connected"), C::Green)]);
-                    } else if prev == Some(Kind::Up) {
+                    } else if prev == Some(Kind::Up) && !stop.seen() {
                         term::line(&[(&ts, C::Gray), (&format!("{BAD}  connection lost ({})", d.state), C::Red)]);
                         term::bell();
                     } else {
@@ -500,6 +525,11 @@ pub fn watch(ctx: &mut Ctx) -> i32 {
                 }
                 prev = Some(kind);
             }
+            Ok((out, _)) if out.code == sccli::BUSY => term::inline(&[
+                ("  ", C::Plain),
+                (BUSY, C::Orange),
+                (" Sophos Connect is finishing a disconnect", C::Orange),
+            ]),
             Ok((out, _)) => {
                 term::inline(&[("  ", C::Plain), (&format!("{BAD}  sccli: {}", sccli::error_text(out.code)), C::Red)])
             }
@@ -626,9 +656,9 @@ pub fn log(sc: &Sccli, lines: usize, raw: bool) -> i32 {
 
 pub fn login(ctx: &mut Ctx) -> i32 {
     let default = if ctx.cfg.username.is_empty() { last_username(&ctx.sc) } else { ctx.cfg.username.clone() };
-    let Some(user) = term::read_line("VPN username", &default).filter(|u| !u.is_empty()) else { return cancelled() };
-    let Some(p1) = term::read_secret("Password (without OTP)") else { return cancelled() };
-    let Some(p2) = term::read_secret("Repeat password") else { return cancelled() };
+    let Some(user) = term::read_line("VPN username", &default).filter(|u| !u.is_empty()) else { return canceled() };
+    let Some(p1) = term::read_secret("Password (without OTP)") else { return canceled() };
+    let Some(p2) = term::read_secret("Repeat password") else { return canceled() };
     if p1.expose() != p2.expose() {
         term::fail("Passwords don't match, nothing saved.");
         return 1;

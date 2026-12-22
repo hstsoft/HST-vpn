@@ -21,6 +21,8 @@ use crate::win;
 pub const RUN_TIMEOUT: Duration = Duration::from_secs(60);
 /// exit code reported for a call stopped after its time limit
 pub const TIMED_OUT: i32 = -2;
+/// undocumented: dropped after 10 s because a disable is still running, which takes about 25 s
+pub const BUSY: i32 = 1044;
 
 /// Sophos Connect install folder with sccli.exe and the OpenVPN log
 #[derive(Clone, Debug)]
@@ -151,6 +153,7 @@ pub fn error_text(code: i32) -> String {
         1016 => "credentials required",
         1024 => "connection not found",
         1101 => "authentication failed",
+        BUSY => "Sophos Connect is still busy with a disconnect",
         _ => return format!("code {code}"),
     };
     format!("{what} (code {code})")

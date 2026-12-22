@@ -1,5 +1,5 @@
 //! The app icon, drawn in code: a rounded square with a white padlock.
-//! The build scripts include this file to embed vpn.ico, the GUI draws state colored versions.
+//! The build scripts compile this file too, so it can't use other modules.
 
 /// default icon color (Windows 11 default accent)
 pub const BLUE: [u8; 3] = [0x00, 0x67, 0xc0];

@@ -44,10 +44,8 @@ pub fn span(total_secs: i64) -> String {
 
 /// Upload and download rate from the byte counters sccli reports.
 ///
-/// Sophos Connect refreshes the counters only every 5 s ("bytecount 5"), so between two
-/// refreshes they stand still. The rate is measured between the moments a counter changed,
-/// over the last two changes, not between polls. Polls see a change up to one poll interval
-/// late, so the time between changes is rounded to whole refresh periods.
+/// Sophos Connect refreshes them every 5 s, so the rate is measured between the last two changes.
+/// Polls see a change late: the time in between is rounded to whole refresh periods.
 #[derive(Default)]
 pub struct RateMeter {
     /// samples where a counter had changed, oldest first
@@ -103,7 +101,6 @@ mod tests {
 
     #[test]
     fn rate_is_formatted_from_the_number_not_a_string_round_trip() {
-        // seen in the PowerShell watch: 1956.12 B/s shown as "182.183,42 GB/s" on German Windows
         assert_eq!(bytes(1956.123456789), "1.9 KB");
         assert_eq!(bytes(3.0 * 1024.0 * 1024.0 * 1024.0), "3.00 GB");
     }
@@ -125,7 +122,7 @@ mod tests {
                 }
             }
             assert!(!seen.is_empty());
-            // the PowerShell watch alternated between 0 and spikes here
+            // no alternating between 0 and spikes
             for (up, down) in seen {
                 assert!((up - 1000.0).abs() < 1.0 && (down - 2000.0).abs() < 1.0, "poll {poll_ms} ms: {up} {down}");
             }

@@ -13,7 +13,7 @@ use eframe::{egui, egui_wgpu};
 use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
 
 fn main() {
-    // DLLs loaded at run time (dxgi, d3d12, dcomp, ...) only from System32, not exe's dir
+    // DLLs loaded at run time (dxgi, d3d12, dcomp, ...) only from System32, not the exe's folder
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
     // no console: panics would close a window silently
     std::panic::set_hook(Box::new(|info| {
@@ -28,10 +28,8 @@ fn main() {
     if win::focus_existing(app::TITLE) {
         return;
     }
-    // While the window is resized Windows shows the last frame until the next one arrives.
-    // The whole content wobbles on every resize frame.
-    // DirectComposition swap chain shows it unscaled and
-    // WGPU_DX12_PRESENTATION_SYSTEM=hwnd still selects the old way.
+    // During a resize Windows stretches the last frame until the next one arrives. DirectComposition
+    // shows it unscaled, WGPU_DX12_PRESENTATION_SYSTEM=hwnd turns that off.
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backend_options.dx12.presentation_system =
         wgpu::Dx12SwapchainKind::from_env().unwrap_or(wgpu::Dx12SwapchainKind::DxgiFromVisual);

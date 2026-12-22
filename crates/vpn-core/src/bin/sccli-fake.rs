@@ -4,7 +4,11 @@
 //!
 //! Files in its folder: fake-state.txt (state), fake-password.txt (accepted password + OTP,
 //! default "fakepw123456"), fake-mode.txt ("hang": never prompt, "slow": slow disconnect,
-//! "stuck": get never answers, like a hung service).
+//! "stuck": get never answers, like a hung service, "stuck-disable": a disable never finishes),
+//! fake-busy.txt (a disable is running).
+//!
+//! A disable finishes a moment after the state says disconnected. Until then get and list wait 2 s
+//! (sccli: 10 s) and exit with 1044.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -58,6 +62,18 @@ fn log(msg: &str) {
     }
 }
 
+/// get and list while a disable runs: wait for it, exit like sccli when it takes too long
+fn wait_for_disable() {
+    let busy = dir().join("fake-busy.txt");
+    for _ in 0..40 {
+        if !busy.exists() {
+            return;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    std::process::exit(1044);
+}
+
 fn arg(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
 }
@@ -99,6 +115,9 @@ fn main() {
     if matches!(cmd, "get" | "enable" | "disable") && named() != NAME {
         println!("Get failed: connection not found");
         std::process::exit(1024);
+    }
+    if matches!(cmd, "get" | "list") {
+        wait_for_disable();
     }
     let (st, since) = state();
     match cmd {
@@ -192,6 +211,8 @@ fn main() {
         }
         "disable" => {
             if st != "disconnected" {
+                let busy = dir().join("fake-busy.txt");
+                let _ = std::fs::write(&busy, "");
                 set_state("disconnecting", 0);
                 log("SIGTERM received, sending exit notification to peer");
                 sleep(Duration::from_millis(300));
@@ -200,6 +221,10 @@ fn main() {
                 log("SIGTERM[soft,exit-with-notification] received, process exiting");
                 log(&format!("MANAGEMENT: >STATE:{},EXITING,exit-with-notification,,,,,", now()));
                 set_state("disconnected", 0);
+                if read("fake-mode.txt").as_deref() != Some("stuck-disable") {
+                    sleep(Duration::from_secs(1));
+                    let _ = std::fs::remove_file(&busy);
+                }
             }
         }
         "show" => println!("Getting version information\nSophos Connect engine version: 9.9.9 (fake)"),

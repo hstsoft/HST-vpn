@@ -69,13 +69,13 @@ impl Config {
         }
     }
 
-    /// The file as is now, None while it can't be read.
+    /// the saved settings, None while the file can't be read
     pub fn current() -> Option<Config> {
         read().ok().map(Option::unwrap_or_default)
     }
 
-    /// Reads config file again, applies `change` and writes. A window and CLI may
-    /// both have it loaded: saving in mem would undo what the other one saved.
+    /// Reads the file again, applies `change` and saves. The window and `vpn` may both have it
+    /// loaded: saving that copy would undo the other's changes.
     pub fn update(&self, change: impl FnOnce(&mut Config)) -> (Config, io::Result<()>) {
         let mut c = Config::current().unwrap_or_else(|| self.clone());
         change(&mut c);
@@ -107,7 +107,7 @@ fn read() -> Result<Option<Config>, String> {
     }
 }
 
-/// last write to notice a save by another process
+/// time of the last save, to notice one by another process
 pub fn modified() -> Option<std::time::SystemTime> {
     std::fs::metadata(path()?).ok()?.modified().ok()
 }

@@ -128,6 +128,28 @@ pub fn state_line(msg: &str) -> Option<(&str, &str, &str)> {
     Some((st, parts.next().unwrap_or(""), parts.next().unwrap_or("")))
 }
 
+/// Tells a requested disconnect from a drop: a disable by any program ends OpenVPN with SIGTERM,
+/// a drop logs SIGUSR1 and a fatal error.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StopRequest {
+    seen: bool,
+}
+
+impl StopRequest {
+    pub fn feed(&mut self, line: &str) {
+        if line.contains("SIGTERM") {
+            self.seen = true;
+        } else if state_line(line).is_some_and(|(st, _, _)| st == "CONNECTED") {
+            self.seen = false;
+        }
+    }
+
+    /// the last session ended on request, no new one is up yet
+    pub fn seen(&self) -> bool {
+        self.seen
+    }
+}
+
 /// OpenVPN closed the tunnel adapter
 pub fn tunnel_closed(line: &str) -> bool {
     line.contains("Closing TUN/TAP interface") || state_line(line).is_some_and(|(st, _, _)| st == "EXITING")
@@ -273,6 +295,23 @@ mod tests {
         ev.feed("AUTH: Received control message: AUTH_FAILED");
         ev.feed("MANAGEMENT: >STATE:1794907732,EXITING,auth-failure,,,,,");
         assert!(ev.auth_failed && ev.exited);
+    }
+
+    #[test]
+    fn requested_disconnect_is_no_drop() {
+        // real lines: `vpn re`, then a drop on the new session
+        let mut stop = StopRequest::default();
+        stop.feed("2026-12-21 17:30:44 SIGTERM received, sending exit notification to peer");
+        assert!(stop.seen());
+        stop.feed("2026-12-21 17:31:08 MANAGEMENT: >STATE:1797868268,CONNECTED,SUCCESS,10.0.0.2,203.0.113.10,8443,,");
+        for l in [
+            "2026-12-21 12:11:52 SIGUSR1[soft,ping-restart] received, process restarting",
+            "2026-12-21 12:11:52 MANAGEMENT: >STATE:1797851512,RECONNECTING,ping-restart,,,,,",
+            "2026-12-21 12:12:44 Exiting due to fatal error",
+        ] {
+            stop.feed(l);
+        }
+        assert!(!stop.seen());
     }
 
     #[test]

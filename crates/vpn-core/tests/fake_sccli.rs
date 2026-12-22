@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use vpn_core::config::PasswordVia;
 use vpn_core::connect::{self, Job, Outcome};
+use vpn_core::conpty;
 use vpn_core::sccli::{self, Sccli};
 use vpn_core::secret::Secret;
-use vpn_core::{conpty, status};
+use vpn_core::status::{self, Problem};
 
 fn fake(tag: &str, password: &str) -> Sccli {
     let dir = std::env::temp_dir().join(format!("vpn-fake-{tag}-{}", std::process::id()));
@@ -18,7 +19,7 @@ fn fake(tag: &str, password: &str) -> Sccli {
     Sccli { dir }
 }
 
-/// a killed fake (or a state poll still running) holds exe for a moment
+/// a killed fake (or a state poll still running) holds the exe for a moment
 fn cleanup(sc: &Sccli) {
     for _ in 0..50 {
         if std::fs::remove_dir_all(&sc.dir).is_ok() || !sc.dir.exists() {
@@ -80,19 +81,40 @@ fn connect_reconnect_disconnect_and_wrong_otp() {
     std::fs::write(sc.dir.join("fake-mode.txt"), "slow").unwrap();
     let took = connect::disconnect(&sc, "fakegw", Duration::from_secs(15), &cancel, &mut |_| {}).unwrap();
     assert!(took < Duration::from_secs(2), "{took:?}");
-    let state = status::dynamic(&sc, "fakegw").unwrap().1.state;
-    assert_eq!(state, "disconnecting");
-    let out = connect::connect(&job(&sc, &good, &state), &cancel, &mut |_, _| {});
+    // what the window passes while it shows its own disconnect as done
+    let out = connect::connect(&job(&sc, &good, "disconnecting"), &cancel, &mut |_, _| {});
     assert!(matches!(out, Outcome::Connected { .. }), "{out:?}");
     let log = std::fs::read_to_string(sc.dir.join("openvpn.log")).unwrap();
     assert_eq!(log.matches("SIGTERM received").count(), 2, "a second disable was sent");
     std::fs::remove_file(sc.dir.join("fake-mode.txt")).unwrap();
 
     connect::disconnect(&sc, "fakegw", Duration::from_secs(15), &cancel, &mut |_| {}).unwrap();
-    let state = status::dynamic(&sc, "fakegw").unwrap().1.state;
+    let state = status::list_patient(&sc, Duration::from_secs(30), &mut |_| {}).unwrap()[0].state();
     let bad = Secret::new("fakepw000000".into());
     let out = connect::connect(&job(&sc, &bad, &state), &cancel, &mut |_, _| {});
     assert!(matches!(out, Outcome::AuthFailed), "{out:?}");
+    cleanup(&sc);
+}
+
+#[test]
+fn a_disconnect_still_in_progress_is_waited_for() {
+    // `vpn up` right after `vpn down`: Sophos Connect drops the list
+    let sc = fake("busy", "fakepw123456");
+    let cancel = AtomicBool::new(false);
+    let good = Secret::new("fakepw123456".into());
+    let up = |sc: &Sccli| connect::connect(&job(sc, &good, "disconnected"), &cancel, &mut |_, _| {});
+    assert!(matches!(up(&sc), Outcome::Connected { .. }));
+    connect::disconnect(&sc, "fakegw", Duration::from_secs(15), &cancel, &mut |_| {}).unwrap();
+    assert!(status::list(&sc).is_err_and(|p| p.busy()));
+    let list = status::list_patient(&sc, Duration::from_secs(30), &mut |_| {}).unwrap();
+    assert_eq!(list[0].state(), "disconnected");
+
+    // a disable that never finishes: the service hangs
+    std::fs::write(sc.dir.join("fake-mode.txt"), "stuck-disable").unwrap();
+    assert!(matches!(up(&sc), Outcome::Connected { .. }));
+    connect::disconnect(&sc, "fakegw", Duration::from_secs(15), &cancel, &mut |_| {}).unwrap();
+    let r = status::list_patient(&sc, Duration::from_secs(3), &mut |_| {});
+    assert!(matches!(r, Err(Problem::Stuck)), "{r:?}");
     cleanup(&sc);
 }
 

@@ -1,5 +1,4 @@
-//! Win32 bits the window needs: one instance, state colored icons, background brush, registry reads,
-//! error box.
+//! Win32 helpers for the window.
 
 use std::sync::Mutex;
 
@@ -87,8 +86,7 @@ pub fn set_icons(hwnd: isize, color: [u8; 3]) {
     }
 }
 
-/// What Windows paints before a frame is presented.
-///  winit registers its class without a brush, that strip would be black.
+/// What Windows paints before a frame is presented. winit sets no brush, the strip would be black.
 pub fn set_background(hwnd: isize, [r, g, b]: [u8; 3]) {
     let brush = unsafe { CreateSolidBrush(r as u32 | (g as u32) << 8 | (b as u32) << 16) };
     if brush.is_null() {

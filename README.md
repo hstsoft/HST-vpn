@@ -27,8 +27,6 @@ Two portable exes, no runtime, no admin rights, no execution policy:
 | `vpn.exe` | command line, about 1 MB |
 | `vpn-gui.exe` | window: follows the Windows light/dark theme and accent color, the taskbar icon shows the state |
 
-The older PowerShell version in `powershell/` is superseded by this one.
-
 ## Install
 
 Requirements: Windows 10 1809 or later, Sophos Connect installed with the company profile (tested
@@ -51,7 +49,7 @@ The installer shows its plan and asks before changing anything:
 Options: `--dir <folder>`, `--no-path`, `--no-shortcut`, `-y` (unattended). `vpn uninstall` (or
 Settings > Apps) removes everything and asks before deleting the settings and saved password.
 
-Settings located in `%LOCALAPPDATA%\HST-vpn\config.json`, created on first save. Each Windows user
+Settings are in `%LOCALAPPDATA%\HST-vpn\config.json`, created on first save. Each Windows user
 has their own and saves their own password (`vpn up` offers it after the first login).
 
 ## Rollout and updates
@@ -108,13 +106,15 @@ In the window, typing the sixth OTP digit connects. Esc cancels a running connec
 - Disconnecting takes about 1 s: the tunnel counts as down once the OpenVPN log shows it closed.
   Sophos Connect only reports it about 14 s later (OpenVPN waits for the exit notification to be
   acknowledged) and shows `disconnecting` until then. A `vpn up` in that time waits for it first.
+- Until a disconnect is fully done (up to about 25 s) Sophos Connect answers no other request.
+  `vpn` and the window wait for it with a spinner. If it is still busy after a minute, its service
+  hangs: restart Windows.
 - Traffic rates: Sophos Connect refreshes its counters every 5 s, rates are measured over those
   refreshes, not between polls.
 - The window polls sccli every 2 s while focused, 5 s in the background and 30 s minimized. A state
-  change in the OpenVPN log triggers a poll at once, so a drop shows immediately and flashes the
-  taskbar button.
-- Every sccli call is stopped after 60 s. A hung Sophos Connect service then shows as an error
-  instead of a hanging `vpn` or a window stuck on old values.
+  change in the OpenVPN log triggers a poll at once. A drop shows as soon as Sophos Connect reports
+  it, up to a minute later, and flashes the taskbar button.
+- Every sccli call is stopped after 60 s, so a hung Sophos Connect service shows as an error.
 - The tools open no network connections themselves.
 
 ## Security notes
@@ -131,8 +131,8 @@ the sccli command line, which EDR records) is switched off in this build: `ALLOW
 Encrypted with Windows DPAPI for the current user in `%LOCALAPPDATA%\HST-vpn\config.json`. Only the
 same Windows account on the same machine can decrypt it, every process running as that account can
 too (same as browser-saved passwords). OTPs are never stored. All tools wipe their own
-password buffers after use, but Windows text field and the console keep copies of what was typed
-in memory until the program ends.
+password buffers after use, but the window's text fields and the console keep copies of what was
+typed in memory until the program ends.
 
 **sccli location.** Fixed: `%ProgramFiles(x86)%\Sophos\Connect` or `%ProgramFiles%\Sophos\Connect`,
 started with its full path. Debug builds also accept `VPN_SOPHOS_DIR` (for the test fake),
@@ -185,7 +185,7 @@ crates/
   vpn-gui/       vpn-gui.exe: egui window
 assets/icon.png  the app icon (drawn in vpn-core/src/icon.rs) rendered at 512 px for this page
 dist.cmd         release build for the share
-powershell/      the older PowerShell version (superseded)
+powershell/      old PowerShell version, superseded
 .github/         CI (build, lints, tests) and the release build for tags
 ```
 
@@ -195,12 +195,13 @@ powershell/      the older PowerShell version (superseded)
 - sccli output that matters: state comes from `sccli list -d` (`VPN state: connected`) and
   `sccli get -t dynamic` (`VPN State: 3 (connected)`), the full `get` has no state. On a console
   `sccli enable` asks for the username even with `-u`. Exit codes: 1101 auth failed, 1016
-  credentials required, 1024 connection not found, 101/120 service unreachable, 255 for -1.
+  credentials required, 1024 connection not found, 1044 dropped while a disable is still running
+  (undocumented by SOPHOS), 101/120 service unreachable, 255 for -1.
 - `sccli-fake` reads username and password from the console like sccli, writes OpenVPN style log
   lines and keeps its state next to itself. Manual runs: copy it as `sccli.exe` into a folder, set
   `VPN_SOPHOS_DIR` to it and `LOCALAPPDATA` to a scratch folder, run a debug build.
 - Release: bump `version` in `Cargo.toml`, commit, push a tag like `vx.y.z`. The release workflow
-   builds with `dist.cmd` and attaches the exes and `SHA256.txt` to a draft release.
+  builds with `dist.cmd` and attaches the exes and `SHA256.txt` to a draft release.
 
 ## License
 

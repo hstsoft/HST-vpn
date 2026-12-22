@@ -14,7 +14,7 @@ fn main() {
         icon::resource_script(&ico.display().to_string(), "HST-vpn: Sophos Connect window", "vpn-gui.exe", &version);
     std::fs::write(&rc, script).unwrap();
     embed_resource::compile(&rc, embed_resource::NONE).manifest_optional().unwrap();
-    // DLL imports (dwmapi, uxtheme, ...) only from System32, not from exe's dir
+    // DLL imports (dwmapi, uxtheme, ...) only from System32, not the exe's folder
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     println!("cargo:rerun-if-changed=../vpn-core/src/icon.rs");
 }

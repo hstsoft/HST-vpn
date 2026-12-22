@@ -1,6 +1,7 @@
 //! Connection state as sccli reports it, and the connection we control.
 
 use std::io;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDateTime};
 
@@ -117,6 +118,35 @@ pub fn list(sc: &Sccli) -> Result<Vec<Connection>, Problem> {
     Ok(sccli::parse_list(&out.lines))
 }
 
+/// busy for longer than this: the Sophos Connect service hangs
+pub const STUCK_AFTER: Duration = Duration::from_secs(60);
+
+/// `list`, repeated while Sophos Connect is busy with a disconnect. No pause between the calls:
+/// each one blocks until the service is free or drops it. `waiting` gets the time spent.
+pub fn list_patient(
+    sc: &Sccli,
+    limit: Duration,
+    waiting: &mut dyn FnMut(Duration),
+) -> Result<Vec<Connection>, Problem> {
+    let t0 = Instant::now();
+    loop {
+        let call = {
+            let sc = sc.clone();
+            std::thread::spawn(move || list(&sc))
+        };
+        while !call.is_finished() {
+            waiting(t0.elapsed());
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        match call.join() {
+            Ok(Err(Problem::Sccli(sccli::BUSY))) if t0.elapsed() < limit => {}
+            Ok(Err(Problem::Sccli(sccli::BUSY))) => return Err(Problem::Stuck),
+            Ok(result) => return result,
+            Err(_) => return Err(Problem::Spawn(io::Error::other("sccli call failed"))),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Problem {
     Spawn(io::Error),
@@ -124,6 +154,8 @@ pub enum Problem {
     NoConnections,
     /// more than one connection and none chosen yet
     Choose(Vec<Connection>),
+    /// busy with a disconnect for longer than STUCK_AFTER
+    Stuck,
 }
 
 impl Problem {
@@ -135,6 +167,7 @@ impl Problem {
                 "Sophos Connect has no connections. Import the provisioning file first (vpn import <file>).".into()
             }
             Problem::Choose(_) => "Several Sophos Connect connections. Choose one with: vpn use".into(),
+            Problem::Stuck => STUCK.into(),
         }
     }
 
@@ -143,10 +176,19 @@ impl Problem {
             Problem::Sccli(c) if sccli::service_down(*c) => {
                 Some("Is the Sophos Connect service running? (services.msc)")
             }
+            Problem::Stuck => Some(STUCK_HINT),
             _ => None,
         }
     }
+
+    /// Sophos Connect is still finishing a disconnect, worth asking again
+    pub fn busy(&self) -> bool {
+        matches!(self, Problem::Sccli(sccli::BUSY))
+    }
 }
+
+pub const STUCK: &str = "Sophos Connect has not answered for a minute, its service hangs.";
+pub const STUCK_HINT: &str = "Restart Windows to get it working again. Unfortunately there is no other fix :(";
 
 /// The connection we control: the configured one, else the only one. Remembered in the config.
 pub fn resolve(list: Vec<Connection>, cfg: &mut Config) -> Result<Connection, Problem> {

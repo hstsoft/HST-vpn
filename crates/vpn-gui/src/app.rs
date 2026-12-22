@@ -94,7 +94,7 @@ impl App {
         }
     }
 
-    /// changes the settings file as it is now, `vpn` may have saved since we loaded it
+    /// reads the settings again before saving, `vpn` may have changed them
     fn update(&mut self, change: impl FnOnce(&mut Config)) {
         let (cfg, saved) = self.cfg.update(change);
         self.adopt(cfg);
@@ -103,7 +103,7 @@ impl App {
         }
     }
 
-    /// settings as saved, possibly by CLI
+    /// takes over the saved settings
     fn adopt(&mut self, cfg: Config) {
         if cfg.connection != self.cfg.connection && !cfg.connection.is_empty() {
             let mut s = worker::lock(&self.st);
@@ -217,7 +217,8 @@ impl eframe::App for App {
 
         let (name, login, kind, busy) = {
             let mut s = worker::lock(&self.st);
-            (s.name.clone(), s.saved_login.take(), s.snap.as_ref().map(|x| x.kind), s.busy.is_some())
+            let busy = s.busy.is_some() || worker::waiting(&s);
+            (s.name.clone(), s.saved_login.take(), s.snap.as_ref().map(|x| x.kind), busy)
         };
         if let Some(n) = name.filter(|n| *n != self.cfg.connection) {
             self.update(|c| c.connection = n);
@@ -273,7 +274,7 @@ impl eframe::App for App {
         }
     }
 
-    /// eframes default is see-through, which would leak through
+    /// eframe's default is see-through
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
@@ -287,7 +288,7 @@ impl eframe::App for App {
             Page::Main => self.main_page(ui, &ctx, &v, dark),
             Page::Settings => self.settings_page(ui, &v),
         });
-        if v.busy.is_some() {
+        if v.busy.is_some() || worker::waiting(&v) {
             ctx.request_repaint_after(Duration::from_millis(100));
         } else if v.snap.as_ref().is_some_and(|s| s.kind == Kind::Up) {
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -367,8 +368,10 @@ fn accent_button(ui: &mut egui::Ui, text: &str, accent: Accent, dark: bool, enab
 impl App {
     fn main_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, v: &Shared, dark: bool) {
         let kind = v.snap.as_ref().map(|s| s.kind);
+        let waiting = worker::waiting(v);
         let (color, filled, label) = match (&v.busy, kind) {
             (Some(b), _) => (theme::amber(dark), true, b.what.to_owned()),
+            _ if waiting => (theme::amber(dark), true, "Disconnecting".to_owned()),
             (None, Some(Kind::Up)) => (theme::green(dark), true, "Connected".to_owned()),
             (None, Some(Kind::Down)) => (theme::red(dark), false, "Disconnected".to_owned()),
             (None, Some(Kind::Busy)) => {
@@ -401,6 +404,9 @@ impl App {
             if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                 b.cancel.store(true, Ordering::Relaxed);
             }
+        } else if waiting {
+            let t = v.sc_busy.map(|t| t.elapsed()).unwrap_or_default();
+            row(ui, |ui| stage_line(ui, format!("Sophos Connect is finishing a disconnect   {}", fmt::secs(t))));
         } else if let Some(s) = v.snap.as_ref().filter(|s| s.kind == Kind::Up) {
             egui::Grid::new("details").num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
                 let row = |ui: &mut egui::Ui, k: &str, val: String| {

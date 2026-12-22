@@ -78,7 +78,7 @@ pub enum Outcome {
         state: String,
         stage: Option<String>,
     },
-    Cancelled,
+    Canceled,
 }
 
 pub fn connect(job: &Job, cancel: &AtomicBool, progress: &mut dyn FnMut(&Step, Duration)) -> Outcome {
@@ -90,7 +90,7 @@ pub fn connect(job: &Job, cancel: &AtomicBool, progress: &mut dyn FnMut(&Step, D
         let mut tick = |_| progress(&step, started.elapsed());
         match wait_down(job.sc, job.name, RESET_TIMEOUT, cancel, &mut tick, spawn, None) {
             Ok(_) => {}
-            Err(DownError::Cancelled) => return Outcome::Cancelled,
+            Err(DownError::Canceled) => return Outcome::Canceled,
             // a still connected old session would look like success
             Err(e) => {
                 return Outcome::Failed {
@@ -114,7 +114,7 @@ pub fn connect(job: &Job, cancel: &AtomicBool, progress: &mut dyn FnMut(&Step, D
 
     let mut outcome = loop {
         if cancel.load(Ordering::Relaxed) {
-            break Outcome::Cancelled;
+            break Outcome::Canceled;
         }
         for line in tail.read_new() {
             if let Some((ts, msg)) = ovpn::parse_line(&line)
@@ -166,11 +166,11 @@ pub fn connect(job: &Job, cancel: &AtomicBool, progress: &mut dyn FnMut(&Step, D
     // after success sccli usually ends by itself within a moment
     let grace = if matches!(outcome, Outcome::Connected { .. }) { Duration::from_secs(2) } else { Duration::ZERO };
     child.finish(grace);
-    // sccli has ended now, its pipes can be read without blocking
+    // sccli has ended, its pipes can be read without blocking
     if let Outcome::Failed { details: d, .. } = &mut outcome {
         *d = details(&ev, &mut child, job.secret);
     }
-    if matches!(outcome, Outcome::AuthFailed | Outcome::Failed { .. } | Outcome::Cancelled) {
+    if matches!(outcome, Outcome::AuthFailed | Outcome::Failed { .. } | Outcome::Canceled) {
         let _ = job.sc.run(&["disable", "-n", job.name]);
     }
     outcome
@@ -265,7 +265,7 @@ pub enum DownError {
     Spawn(std::io::Error),
     Sccli { code: i32, lines: Vec<String> },
     Timeout { state: String },
-    Cancelled,
+    Canceled,
 }
 
 impl DownError {
@@ -274,7 +274,7 @@ impl DownError {
             DownError::Spawn(e) => format!("sccli.exe could not be started: {e}"),
             DownError::Sccli { code, .. } => format!("sccli disable failed: {}", sccli::error_text(*code)),
             DownError::Timeout { state } => format!("still '{state}' after the timeout"),
-            DownError::Cancelled => "cancelled".into(),
+            DownError::Canceled => "cancelled".into(), // BE spelling kept
         }
     }
 
@@ -314,7 +314,7 @@ fn wait_down(
     let mut exit = None;
     let result = loop {
         if cancel.load(Ordering::Relaxed) {
-            break Err(DownError::Cancelled);
+            break Err(DownError::Canceled);
         }
         if let Some(child) = child.as_mut() {
             if exit.is_none() {

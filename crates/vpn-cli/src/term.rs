@@ -43,7 +43,7 @@ struct Term {
 }
 
 static TERM: OnceLock<Term> = OnceLock::new();
-/// Ctrl+C is turned into CANCEL instead of ending the program
+/// Ctrl+C sets CANCEL, the program goes on
 static CATCH: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
@@ -293,7 +293,7 @@ pub fn read_line(label: &str, default: &str) -> Option<String> {
     Some(if v.is_empty() { default.to_owned() } else { v.to_owned() })
 }
 
-/// no echo on a console, the buffer is wiped after use. None if cancelled or empty
+/// no echo on a console, the buffer is wiped after use. None if canceled or empty
 pub fn read_secret(label: &str) -> Option<Secret> {
     part(&[(&format!("  {label}: "), C::Plain)]);
     if !stdin_is_console() {

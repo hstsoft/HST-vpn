@@ -13,7 +13,7 @@ use eframe::egui;
 use vpn_core::config::{Config, PasswordVia};
 use vpn_core::connect::{self, DownError, Job, OTP_ONCE, Outcome, Step};
 use vpn_core::fmt::{self, RateMeter};
-use vpn_core::ovpn::LogTail;
+use vpn_core::ovpn::{LogTail, StopRequest};
 use vpn_core::sccli::{self, Sccli};
 use vpn_core::secret::Secret;
 use vpn_core::status::{self, Kind, Problem};
@@ -80,6 +80,8 @@ pub struct Shared {
     pub expect: Option<Kind>,
     /// our disconnect is done, show down until Sophos Connect agrees
     pub held: Option<Instant>,
+    /// set while Sophos Connect drops our polls because a disconnect is still running
+    pub sc_busy: Option<Instant>,
     /// after a successful login: username and the typed password if it should be saved
     pub saved_login: Option<(String, Option<Secret>)>,
 }
@@ -98,6 +100,7 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
         let mut prev: Option<Kind> = None;
         let mut since = None;
         let mut dns = Vec::new();
+        let mut stop = StopRequest::default();
         loop {
             let name = lock(&st).name.clone();
             let Some(name) = name else {
@@ -108,7 +111,11 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                 }
                 continue;
             };
-            let moved = tail.read_new().iter().any(|l| l.contains(">STATE:") || l.contains("AUTH_FAILED"));
+            let lines = tail.read_new();
+            for l in &lines {
+                stop.feed(l);
+            }
+            let moved = lines.iter().any(|l| l.contains(">STATE:") || l.contains("AUTH_FAILED"));
             let every = match mode.load(Ordering::Relaxed) {
                 FOCUSED => Duration::from_secs(2),
                 VISIBLE => Duration::from_secs(5),
@@ -127,11 +134,20 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                 since = None;
             }
             last = Some(Instant::now());
+            lock(&st).refresh = false;
             let result = status::dynamic(&sc, &name);
             // checked after the call: it may have started before our disconnect
             let held = holding(&lock(&st));
             match result {
+                Ok((out, _)) if out.code == sccli::BUSY => {
+                    // the dropped call took 10 s, the pause starts after it
+                    last = Some(Instant::now());
+                    sophos_busy(&mut lock(&st));
+                    ctx.request_repaint();
+                    continue;
+                }
                 Ok((out, d)) if held && !(out.ok() && d.kind() == Kind::Down) => {
+                    lock(&st).sc_busy = None;
                     std::thread::sleep(Duration::from_millis(500));
                     continue;
                 }
@@ -151,11 +167,19 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                     let last_connect = if became_down { last_connect(&sc, &name) } else { None };
                     let mut s = lock(&st);
                     let expected = s.expect.take();
-                    if !settle && prev == Some(Kind::Up) && kind != Kind::Up && expected != Some(kind) {
+                    let by_others = !settle && prev.is_some_and(|p| p != kind) && expected != Some(kind);
+                    if by_others {
+                        // our last note is about a session that ended
+                        s.note = None;
+                    }
+                    if by_others && prev == Some(Kind::Up) && !stop.seen() {
                         s.lost_at = Some(Local::now().format("%H:%M").to_string());
                         ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                             egui::UserAttentionType::Critical,
                         ));
+                    }
+                    if kind == Kind::Up {
+                        s.lost_at = None;
                     }
                     if became_down && last_connect.is_some() {
                         s.last_connect = last_connect;
@@ -172,7 +196,6 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                         rates,
                     });
                     s.problem = None;
-                    s.refresh = false;
                     s.held = None;
                     prev = Some(kind);
                 }
@@ -181,10 +204,13 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
                 Ok((out, _)) => lock(&st).problem = Some(format!("sccli: {}", sccli::error_text(out.code))),
                 Err(e) => lock(&st).problem = Some(format!("sccli.exe could not be started: {e}")),
             }
+            let mut s = lock(&st);
+            // last: the window shows the snapshot as soon as this is cleared
+            s.sc_busy = None;
             if settle {
-                let mut s = lock(&st);
                 s.note = s.busy.take().and_then(|b| b.done);
             }
+            drop(s);
             ctx.request_repaint();
         }
     });
@@ -192,6 +218,21 @@ pub fn start_poller(sc: Sccli, st: State, ctx: egui::Context, mode: Arc<AtomicU8
 
 fn holding(s: &Shared) -> bool {
     s.held.is_some_and(|t| t.elapsed() < HOLD)
+}
+
+/// a dropped poll: a disconnect is still running, after STUCK_AFTER the service hangs
+fn sophos_busy(s: &mut Shared) {
+    let since = *s.sc_busy.get_or_insert_with(Instant::now);
+    if !holding(s) {
+        // another program disconnects, our last note is about the session that ends
+        s.note = None;
+    }
+    s.problem = (since.elapsed() > status::STUCK_AFTER).then(|| format!("{} {}", status::STUCK, status::STUCK_HINT));
+}
+
+/// Sophos Connect is busy with a disconnect the window doesn't show as done
+pub fn waiting(s: &Shared) -> bool {
+    s.busy.is_none() && s.sc_busy.is_some() && !holding(s)
 }
 
 /// sleep, cut short by a refresh request
@@ -212,7 +253,11 @@ fn resolve(sc: &Sccli, st: &State) {
     let result = status::list(sc);
     let mut s = lock(st);
     s.refresh = false;
+    if !result.as_ref().is_err_and(Problem::busy) {
+        s.sc_busy = None;
+    }
     match result {
+        Err(p) if p.busy() => sophos_busy(&mut s),
         Ok(list) => {
             s.choices = list.iter().map(|c| c.name.clone()).collect();
             match status::resolve(list, &mut cfg) {
@@ -306,7 +351,7 @@ pub fn connect(sc: Sccli, st: State, ctx: egui::Context, req: ConnectReq) {
                 ),
                 vec!["Sophos Connect may still be trying. Disconnect to stop it.".into()],
             ),
-            Outcome::Cancelled => Note::bad("Cancelled. The connection was disabled.", vec![]),
+            Outcome::Canceled => Note::bad("Cancelled. The connection was disabled.", vec![]),
         };
         if let Some(b) = s.busy.as_mut() {
             b.done = Some(note);
@@ -335,7 +380,7 @@ pub fn disconnect(sc: Sccli, st: State, ctx: egui::Context, name: String) {
                 }
                 Note { good: true, text: format!("Disconnected in {}", fmt::secs(took)), hints: vec![] }
             }
-            Err(DownError::Cancelled) => {
+            Err(DownError::Canceled) => {
                 Note::bad("Stopped waiting. Sophos Connect finishes the disconnect on its own.", vec![])
             }
             Err(DownError::Sccli { code, lines }) => {

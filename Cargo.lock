@@ -2938,7 +2938,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vpn-cli"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "chrono",
  "embed-resource",
@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "vpn-core"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "chrono",
  "serde",
@@ -2961,7 +2961,7 @@ dependencies = [
 
 [[package]]
 name = "vpn-gui"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "chrono",
  "eframe",

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/vpn-core", "crates/vpn-cli", "crates/vpn-gui"]
 
 [workspace.package]
-version = "2.2.2"
+version = "2.2.3"
 authors = ["HST | Bjarne (@bj4rnee on GitHub)"]
 edition = "2024"
 license = "MIT"
